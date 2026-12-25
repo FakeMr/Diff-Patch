@@ -1,0 +1,328 @@
+# Diff Patch · 补丁生成工具
+
+用于 Java Web 工程发版：比对新版本 / 旧版本（文件夹或 war 包），按原目录结构把**新增和修改的文件**提取成一个补丁包，
+直接覆盖到旧版本部署目录即可发布，不用再一个个找改动过的 class / 配置文件。
+
+> **Diff Patch** 由郏高阳开发，源码开放，免费用于非商业用途；商业使用需获得作者授权（见 [LICENSE](LICENSE)）。生成的补丁包请先在测试环境验证，作者不承担任何责任。严禁将本工具用于任何违法行为。
+
+![页面预览](docs/preview.png)
+
+## 许可协议 / License
+
+本项目采用 **[PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0/)**，全文见仓库根目录 [LICENSE](LICENSE)。
+它是 **source-available（源码开放）** 许可，不是 OSI 定义的开源许可——OSI 开源许可一律允许商业使用，而本许可明确禁止商用。
+
+- **免费、无需申请**：个人学习、研究、实验、业余项目、私人娱乐；慈善机构、教育机构、公立科研机构、公共安全与卫生机构、环保组织、政府机构使用；
+  非商业目的的修改与非商业再分发（再分发须附带本许可全文，衍生作品沿用同一许可）。
+- **需获得作者授权**：企业内部生产经营使用、对外提供 SaaS 或托管服务、集成进商业产品或收费交付项目、以本项目为基础提供收费服务或增值服务。
+- **商业授权**：请通过 GitHub Issues 或仓库主页上的联系方式联系作者。
+
+This project is licensed under the **PolyForm Noncommercial License 1.0.0** — a source-available license, *not* an OSI-approved open source license.
+Personal, educational, research and other noncommercial use is free of charge. Any commercial use — including internal production use within a company,
+offering the software as a hosted or SaaS service, or embedding it in a commercial product or a paid deliverable — requires a separate commercial license
+from the author. Redistribution must include a copy of this license, and modified versions must remain under the same terms. The software is provided
+**"as is", without warranty of any kind**; verify generated patches in a test environment before release.
+
+## 环境与打包
+
+| 项目 | 版本 |
+| --- | --- |
+| JDK | 1.8 |
+| Spring Boot | 2.7.17（内嵌 Tomcat 9） |
+| 构建 | Maven 3.9（自带 mvnw，本机不必装 Maven） |
+| 产物 | 可执行 fat jar |
+
+```powershell
+.\mvnw.cmd clean package -DskipTests     # 打包
+java -jar target\diff-patch.jar          # 启动，浏览器打开 http://localhost:8080/diff-patch/
+```
+
+启动后访问 `http://localhost:8080/diff-patch/` 即为工具页面（`src/main/resources/static/index.html`，
+样式在 `static/css/app.css`，脚本在 `static/js/` 下）。
+`/diff-patch` 来自 `server.servlet.context-path`，端口和 context-path 都可以在 `application.yml` 或启动参数里改；
+页面里的接口调用都是相对路径，改 context-path 后页面照常可用。IDEA 里开发可直接运行 `DevLauncher`，启动后会自动打开浏览器。
+
+## 使用流程
+
+1. **新版本**：点「选择文件夹」选已部署目录 / 解压后的工程，或点「选择 war 包」直接选 `*.war`；
+   也可以直接把路径粘贴到输入框。
+2. **旧版本**：同上。
+3. **输出目录**：留空时默认与**新版本同目录**（即新版本来源所在的那一级目录），也可以手动改成别的目录。
+
+4. **补丁名称**：留空即默认 `旧版本名称-patch`（文件夹取目录名，war / zip / jar 取去掉后缀的文件名，
+   例如旧版是 `order-webapp` → `order-webapp-patch`，旧版是 `app-1.0.0.war` → `app-1.0.0-patch`）。
+5. 点「生成补丁文件」，页面显示进度（扫描 → 比对 → 写入 → 压缩），完成后按目录树列出新增 / 修改 / 已删除清单。
+
+> 约束：新旧两个版本必须是同一种格式（都为文件夹，或都为 war / zip / jar 包）。选错格式时页面会立即提示，
+> 不会提交任务：
+
+![格式校验提示](docs/format-check.png)
+
+产物：
+
+```
+<输出目录>
+├── order-webapp-patch-<时间戳>\     # 默认命名：旧版本名称-patch；只含新增和修改的文件
+│   ├── patch-manifest.txt     # 补丁清单（含删除文件提示）
+│   └── WEB-INF/classes/...
+└── order-webapp-patch-<时间戳>.zip  # 与目录内容相同的压缩包，可直接下载分发
+```
+
+发布方式：把目录里的内容按原结构覆盖到旧版本部署目录；如果旧版本是 war，解压后覆盖再重新打包。
+
+> 说明：war / zip / jar 比对的是**解压后的内部结构**，因此补丁内路径形如 `WEB-INF/classes/…`、`WEB-INF/lib/…`。
+> 新旧两个版本**必须是同一种格式**（同为文件夹，或同为 war / zip / jar 包），混用会在提交时直接提示「目前仅支持同格式文件」。
+
+## 设置（右上角）
+
+页面右上角的「设置」按钮打开弹框，里面 5 项都可以直接改（保存后即时生效，重启后仍然生效）。
+**这 5 项的默认值全部来自 `application.yml`**，代码里没有写死任何默认值；弹框里每项下面都会用小字标出配置文件里的默认值：
+
+- **对比模式**（设置里的第一项，两个卡片式单选框，对应 `diff-patch.picker-mode`，默认值取自配置）：见下方「两种对比模式」。
+  默认 `local`（本机对比），运行中也能随时切换；`browser`（服务器对比）下页面的来源按钮会变成「上传文件夹 / 上传 war 包」。
+- **忽略行分隔符差异**（开关，对应 `diff-patch.ignore-line-endings`，默认值取自配置）：开了以后只是换了行尾的文本文件不算修改。
+- **生成 patch-manifest.txt 清单**（开关，对应 `diff-patch.manifest-enabled`，默认值取自配置）：关掉后补丁目录里只有文件、没有清单。
+- **忽略 .class 的编译差异**（开关，对应 `diff-patch.ignore-class-compile-noise`，默认关闭）：
+  开着时，重新编译导致的调试信息、`@lombok.Generated`、常量池顺序这类**不影响运行**的区别不算修改；
+  字节码指令、字符串等常量内容、RUNTIME 注解、参数名只要有一处变了，依旧算修改。详见下方「class 编译差异」。
+- **视为文本的文件后缀**（多行文本框，对应 `diff-patch.text-extensions`）：逗号或空格分隔、只写后缀（如 `html, css, setting`），
+  保存时自动去点号、转小写、去重。默认列表**明确写在 `application.yml` 里（共 56 项，见下方「可配置项」）**，
+  弹框里会把这份默认列表整段列出来；旁边有「恢复默认（application.yml）」按钮一键回填，
+  把文本框清空再保存同样等于恢复这份默认列表；`.class / .jar` 等二进制后缀始终逐字节比。
+- 页面保存过的值优先于 `application.yml` 里的默认值，统一持久化在 `~/diff-patch/settings.json`
+  （可用 `diff-patch.settings-file` 改路径）；**弹框最下面一行会把这份 json 的实际路径显示出来**，方便备份或手动清理。
+- **最大补丁文件数量不在设置弹框里**，只能改 `application.yml` 的 `diff-patch.default-max-patch-files`（默认 100），改完重启生效。
+  本次新增 + 修改的文件数超过该值时**不再生成补丁**，任务以失败结束并提示：
+  `本次差异文件 N 个，超过最大补丁文件数量 M 个。如果补丁文件太多建议升级版本，或联系项目作者郏高阳。`
+- 页面上的所有提示（保存成功、参数校验、格式不符等）都显示在**页面顶部居中**，不再出现在屏幕底部。
+- **弹框点旁边的空白不会关闭**，只能用「×」「取消」「保存」关，避免手一抖点偏丢掉已改的配置。
+- 版权说明只出现在**页面最下面一行小字**（设置弹框里不再放这段提示）：
+  `Diff Patch 由郏高阳开发，源码开放，免费用于非商业用途；商业使用需获得作者授权（详见 LICENSE）。生成的补丁包请先在测试环境验证，作者不承担任何责任。严禁将本工具用于任何违法行为。`
+
+## 深色 / 浅色模式
+
+设置按钮左边有一个圆形图标按钮（浅色时显示月亮、深色时显示太阳），点一下就在深色和浅色之间切换。
+默认浅色；**选择记在浏览器本地（localStorage 的 `diff-patch-theme`），下次打开还是上次的模式**，不需要额外配置。
+整套配色都走 CSS 变量 + `body.dark` 覆盖，卡片、输入框、按钮、表格、树形明细、弹框、提示条都会一起变，不会出现半白半黑。
+
+浅色（默认）：
+
+![浅色模式](docs/preview.png)
+
+深色：
+
+![深色模式](docs/dark-mode.png)
+
+![设置弹框](docs/settings.png)
+
+页面底部的小字（同样文案）：
+
+![页面底部版权说明](docs/footer.png)
+
+## 两种对比模式（双入口）
+
+工具跑在自己电脑上、和部署在没有桌面的服务器上，拿路径的办法不一样，所以做了两个入口，在**设置 → 对比模式**切换：
+
+| 模式 | 值 | 怎么选来源 | 适用场景 |
+| --- | --- | --- | --- |
+| 本机对比（默认） | `local` | 点「选择文件夹 / 选择 war 包」→ 本机弹系统对话框 → 直接拿到真实路径，**文件不上传** | 工具跑在自己电脑上，最省事最快 |
+| 服务器对比 | `browser` | 点「上传文件夹 / 上传 war 包」→ 浏览器选目录或压缩包 → 上传到服务器再比对 | 部署在远端服务器 / 无桌面环境，系统对话框弹不出来时 |
+
+页面顶部「1. 选择要比对的两个版本」下面会直接写出**当前对比模式**并附一句说明，例如
+`当前对比模式：本机对比 —— 直接选本机真实路径，不上传文件（工具跑在自己电脑上时最快）；可在设置里切换`，
+切到服务器对比后这行会同步变成服务器对比的说明，不用再去设置里找。
+
+`browser`（服务器对比）模式下的差异：
+
+- 上传的文件落在 **jar 包所在目录下的 `uploads`**（`java -jar D:\app\diff-patch.jar` 就是 `D:\app\uploads`，
+  可用 `diff-patch.upload-dir` 改根目录），按 `<时间戳-uuid>` 分子目录存放，启动时自动清理超过 24 小时的旧目录；
+  文件夹上传会按浏览器的相对路径原样还原目录结构。
+- 上传时按钮上会显示百分比进度；单个压缩包一次只能传一个。
+- 「补丁输出目录」按钮会被禁用（浏览器给不了服务器目录）：留空则由服务端把补丁生成在新版本来源所在目录
+  （也就是服务器上的 uploads 里），也可以手填一个服务器上的绝对路径。
+- 上传体积上限来自 `spring.servlet.multipart`（默认单文件 4096MB、单请求 8192MB），
+  实测 145MB 的 war 包上传约 3 秒。
+
+> `diff-patch.picker-enabled: false`（系统对话框不可用时）启动后会提示改用手填路径或切到服务器对比。
+
+服务器对比模式的实测结果（上传两个 war 包 → 生成补丁）：
+
+![服务器对比模式](docs/browser-mode.png)
+
+### 超过上限时的「差异详情」
+
+差异文件数超过上限时，生成会停止且**不会写任何文件**，同时在提示下面出现一个「差异详情」按钮。
+点开只做统计展示，不生成补丁：本次需写入补丁的文件数（新增 + 修改）、新增 / 修改 / 删除 / 未变化各多少、
+新旧两版文件总数各多少。
+
+![差异详情弹框](docs/summary-detail.png)
+
+## 比对规则
+
+- 以「新版本」为基准遍历文件，相对路径相同且内容一致视为未变化（先比大小，再流式逐字节比，不做全量哈希）。
+- **行分隔符不算修改**：文本文件（后缀列表**完整写在 `application.yml` 的 `diff-patch.text-extensions` 里，共 56 项**：
+  `html/htm/xhtml/shtml/css/less/scss/js/jsx/ts/tsx/vue/json/map/jsp/jspx/jspf/tag/xml/xsd/dtd/tld/properties/setting/settings/prop/props/preset/env/yml/yaml/txt/md/sql/tpl/tmpl/ftl/vm/java/groovy/csv/ini/conf/cfg/bat/cmd/sh/bash/php/asp/aspx/cshtml/svg/log/inc/dwt`）
+  在大小不同时会「忽略 CR 字节」再比一次，只有 CRLF ↔ LF ↔ CR 不同的文件
+  视为未变化、**不会进补丁**；未知后缀的文件按内容判断（≤4MB 且两边前 4KB 没有 NUL 字节就当文本），
+  而 `.class` / `.jar` / `.dat` / `.bin` / 图片 / 字体等明确二进制后缀始终逐字节比，不会被行尾归一化放过。
+  本次忽略了多少个会显示在结果行（「仅行分隔符不同已忽略：N 个」）和 `patch-manifest.txt` 里；这些文件按「未变化」统计。
+  不想要这个行为就把 `diff-patch.ignore-line-endings` 设为 `false`。
+- 新版本有、旧版本没有 → 新增；两版都有但内容不同 → 修改；旧版本有、新版本没有 → 删除（**只记清单，不进补丁**）。
+
+### class 编译差异（`ignore-class-compile-noise`）
+
+`@lombok.Generated`、行号表这类东西会随编译环境变化，重新编译后字节不同但运行行为一模一样。
+打开这个开关后，`.class` 会先按结构规范化再比一次，只有「不影响运行」的差异就按**未变化**处理、不进补丁：
+
+| 会被忽略（不影响运行） | 会照样判定修改（影响运行） |
+| --- | --- |
+| `LineNumberTable` 行号、`SourceFile` / `SourceDebugExtension` | 任何字节码指令与操作数 |
+| `LocalVariableTable` 的 `Start` / `Length` 偏移 | 字符串等常量内容（`ldc`、字段常量值） |
+| `RuntimeInvisibleAnnotations`（如 `@lombok.Generated`） | `RuntimeVisibleAnnotations`（如 `@Autowired`）及其参数 |
+| 常量池条目顺序 / 编号、`StackMapTable` | `MethodParameters`、`LocalVariableTable` 的 `Name` / `Signature` / `Slot` |
+| 非标准自定义属性 | 类版本、访问标志、字段 / 方法签名、父类与接口 |
+
+> `LocalVariableTable` 的名字不能忽略：没有编译 `-parameters` 的类，Spring 会用局部变量表推断方法参数名（`@RequestParam` / `PathVariable` 绑定、MyBatis 参数名）。
+
+实际效果（`cirs.war` → `newcirs.war`，同一对包）：开关关闭时修改 32 个（共 103 个差异，超过 100 上限被拦下）；
+打开后修改 25 个、`class 编译差异已忽略 7 个`，共 96 个，正常生成补丁。被忽略的 7 个里有
+`DataExportExcelController.class`（只多了 `@lombok.Generated`）、`AacSummaryController.class` 等；
+而 `ReportController.class` 字节码真有 13 行指令差异，依然进补丁。
+- 格式校验：新旧两个来源必须是同一种格式（文件夹 / 压缩包），混用会被拒绝并提示「目前仅支持同格式文件」；
+  校验在提交任务时就完成（页面即时提示 + 接口返回失败），不会被排进队列后才报错。
+- 被忽略的路径可配置（`diff-patch.excludes`，Ant 通配）。
+- 差异明细按目录做成树：同一个目录下的改动归到该目录节点下，目录行后面标着它下面的差异文件数，
+  点目录可以展开 / 收起，页面还提供「展开全部 / 收起全部」，按路径过滤后仍保留层级。
+
+![差异明细树](docs/file-tree.png)
+- 提示：`WEB-INF/lib` 下的 jar 只要内容有任何变化就会整包进补丁（不做 jar 内 class 级别的细粒度 diff）。
+  若需要「只替换 jar 里变动的 class」，后期可以再扩展一个 jar-in-war 比对模式。
+
+## 版本有效期（expire-date）
+
+`application.yml` 里有一个 `expire-date`，超过这个日期这份代码就不能再干活了。**启动和每次使用都会检查**：
+
+- 启动时：横幅里正常显示 `本版本有效期至 2027-12-31（含当天有效）`；已过期则整行改成
+  `【版本已过期】该版本已经过期，请使用新版本（有效期至 2020-01-01）`，并额外打一条 `WARN` 日志。
+- 使用时：`/api/patch/env` 会带回 `expired / expireDate / expiredMessage`；
+  页面顶部出现红条提示、来源选择按钮和「生成补丁文件」全部置灰禁用；
+  选路径（本机对比）、上传（服务器对比）、生成补丁三个接口也会直接拒绝并返回
+  `该版本已经过期，请使用新版本（有效期至 yyyy-MM-dd）`。
+
+```yaml
+diff-patch:
+  # 版本有效期（含当天有效）；留空或写错格式 = 不做限制（只打一条告警，避免把工具锁死）
+  expire-date: "2027-12-31"
+```
+
+支持 `2027-12-31`、`2027/12/31`、以及带时间部分的写法（只取前 10 个字符按日期解析）。
+
+![过期提示](docs/expired.png)
+
+## 可配置项（application.yml）
+
+其中 `ignore-line-endings` / `manifest-enabled` / `text-extensions` / `ignore-class-compile-noise` / `picker-mode`
+这 5 项只是**默认值**，页面「设置」里保存过之后以页面保存的值为准；
+**`default-max-patch-files` 是例外：页面上没有修改入口，永远以 `application.yml` 为准（改完重启生效）**。
+
+```yaml
+diff-patch:
+  picker-enabled: true      # 是否在服务端弹系统选择框；部署到无界面服务器时设为 false
+  picker-mode: local        # 对比模式默认值：local（本机对比，默认）/ browser（服务器对比）
+  upload-dir: ""            # 服务器对比的上传落盘目录，留空 = jar 包所在目录下的 uploads
+  manifest-enabled: true    # 是否生成 patch-manifest.txt
+  max-detail-size: 5000     # 页面展示差异明细上限
+  settings-file: ""         # 页面「设置」的持久化文件，留空 = ~/diff-patch/settings.json
+  # 最大补丁文件数量：只能在这里配（页面设置里没有这一项），超限不生成补丁
+  default-max-patch-files: 100
+  # 版本有效期（含当天有效）：启动和使用都检查，过期后拒绝生成；留空/写错 = 不限制
+  expire-date: "2027-12-31"
+  # 比对文本文件时忽略行分隔符差异（CRLF / LF / CR 视为相同）
+  ignore-line-endings: true
+  # 忽略 .class 的编译噪音（调试信息 / @lombok.Generated / 常量池顺序），默认关闭
+  ignore-class-compile-noise: false
+  # 视为文本的后缀（默认列表就写在这里，共 56 项；页面「设置」里可改，清空保存 = 回到这份列表）
+  text-extensions:
+    [html, htm, xhtml, shtml, css, less, scss, js, jsx, ts, tsx, vue, json, map,
+     jsp, jspx, jspf, tag, xml, xsd, dtd, tld, properties, setting, settings, prop,
+     props, preset, env, yml, yaml, txt, md, sql, tpl, tmpl, ftl, vm, java,
+     groovy, csv, ini, conf, cfg, bat, cmd, sh, bash, php, asp, aspx, cshtml,
+     svg, log, inc, dwt]
+  excludes:                 # 比对时忽略的路径（Ant 通配）
+    - "**/*.iml"
+    - "**/.idea/**"
+```
+
+## 接口
+
+以下路径都挂在 `server.servlet.context-path`（当前 `/diff-patch`）之下，例如 `http://localhost:8080/diff-patch/api/ping`。
+
+| 方法 | 路径 | 说明 |
+| --- | --- | --- |
+| GET | `/` | 工具页面 |
+| GET | `/api/ping` | 健康检查 |
+| GET | `/api/patch/env` | 运行环境（是否支持系统选择框、默认输出目录） |
+| GET | `/api/path/pick?type=dir\|file&ext=war` | 服务端弹出系统选择框，返回绝对路径（用户取消返回 `cancelled=true`） |
+| POST | `/api/patch/generate` | 提交任务，body: `{newPath, oldPath, outputDir, patchName}`，返回 `taskId` |
+| GET | `/api/patch/tasks/{id}` | 任务进度 / 结果 |
+| GET | `/api/patch/tasks/{id}/download` | 下载补丁 zip |
+| POST | `/api/patch/tasks/{id}/open` | 在资源管理器中打开补丁目录（`target`: `patchDir` / `zip`） |
+| GET | `/api/settings` | 读取设置（当前值 + 各项的配置默认值：`ignoreLineEndings` / `defaultIgnoreLineEndings` / `manifestEnabled` / `defaultManifestEnabled` / `ignoreClassCompileNoise` / `defaultIgnoreClassCompileNoise` / `pickerMode` / `defaultPickerMode` / `textExtensions` / `defaultTextExtensions`；另有只读的 `maxPatchFiles` 便于页面展示「当前上限」，改不了） |
+| POST | `/api/settings` | 保存设置，body: `{ignoreLineEndings: bool, manifestEnabled: bool, ignoreClassCompileNoise: bool, pickerMode: "local"\|"browser", textExtensions: ["html","css"]}`；`textExtensions` 传空数组 = 恢复配置默认列表；带了 `maxPatchFiles` 也会被忽略（只认 yml） |
+| POST | `/api/source/upload` | **仅服务器对比（`browser`）模式可用**。multipart：`kind`=`folder`/`archive`、`relativePaths[]`（与文件一一对应的相对路径）、`files[]`，返回 `{path, kind, fileCount, bytes, isDirectory}`，其中 `path` 直接填进新版 / 旧版来源 |
+
+## 代码结构
+
+```
+src/main/java/net/transino/diffpatch
+├── DiffPatchApplication.java          启动类（关闭 headless，以便弹系统对话框）
+├── DevLauncher.java                   IDEA 开发用启动类：启动后自动打开浏览器（jar 仍以 DiffPatchApplication 为 Main-Class）
+├── config/DiffPatchProperties.java    可配置项
+├── config/StartupReporter.java        启动横幅：打印访问地址 + 作者联系方式 + 版本有效期（过期则额外告警）
+├── config/ExpiryGuard.java            版本有效期：解析 expire-date、判断是否过期、统一过期提示语
+├── config/SettingsService.java        页面设置持久化（5 项，默认值取自 application.yml；最大补丁数量只认 yml）
+├── domain/                            请求、结果、差异记录、差异统计、任务状态
+├── service
+│   ├── PatchGenerator.java            核心：扫描 → 比对 → 写入补丁目录 → 打 zip + 清单
+│   ├── PatchTaskService.java          异步任务、进度、临时目录清理
+│   ├── PatchLimitExceededException.java 超过最大补丁文件数量（携带差异统计）
+│   ├── DesktopService.java            系统文件夹 / 文件选择框、打开资源管理器
+│   ├── UploadStorageService.java      browser 模式：上传落盘、还原目录结构、启动清理 24h 前的临时目录
+│   ├── ClassFileNoiseComparator.java  .class 编译噪音比对（ASM 规范化）
+│   └── source/
+│       ├── SourceResolver.java        来源解析入口
+│       ├── SourceExtractor.java       扩展点：新增格式实现该接口即可
+│       ├── FolderSourceExtractor.java 文件夹来源
+│       └── ZipArchiveSourceExtractor.java  war / zip / jar 来源
+└── web/ 页面接口（PatchController、PathPickerController、SettingsController、SourceUploadController、ApiResponse）
+
+src/main/resources
+├── application.yml                    全部默认值与人话配置
+├── static/index.html                  页面骨架（只留结构，不含样式和逻辑，约 200 行）
+├── static/css/app.css                 全部样式（含深色模式覆盖，约 360 行）
+└── static/js
+    ├── theme.js                       深色 / 浅色主题初始化（在 <body> 里同步执行，避免先白后黑闪一下）
+    └── app.js                         页面全部逻辑：选路径、上传、轮询进度、树形明细、设置弹框、主题切换
+```
+
+页面是纯静态资源，改样式只动 `css/app.css`，改逻辑只动 `js/app.js`，`index.html` 里只有 `<link>` 和两个 `<script>` 引用，jar 里也按 `static/css`、`static/js` 目录打包。
+
+**扩展新格式**：实现 `SourceExtractor`（`supports` + `extract` + `typeName`）并注册成 Spring Bean，
+`SourceResolver` 会自动识别；页面上的「选择 war 包」按钮可通过 `ext` 参数改成其它后缀，无需改后端逻辑。
+
+## 测试
+
+```powershell
+.\mvnw.cmd test
+```
+
+- `DiffPatchApplicationTests`：上下文、`/api/ping`、页面在 context-path 下可访问（地址按 `server.servlet.context-path` 拼）
+- `SettingsServiceTest`：各项默认值取自配置（用例里把最大补丁数量改成 `5` 验证），页面保存的开关 / 后缀能落盘；最大补丁数量只跟配置走、settings.json 里不会出现它
+- `UploadStorageServiceTest`：文件夹上传按浏览器相对路径还原结构时**不会把根目录名重复嵌套**、单文件回退到 `upload` 目录、相对路径里的 `..` 和盘符被清洗、压缩包名保留且落在临时根目录内
+- `PatchGeneratorTest`：
+  - 文件夹对文件夹：新增 / 修改 / 删除判定、补丁目录内容、zip 条目与清单
+  - war 对 war：压缩包对压缩包的正常比对
+  - war 对文件夹：应抛出「目前仅支持同格式文件」的异常
+  - 差异文件数超过「最大补丁文件数量」：应拒绝生成、零产物，并返回差异统计（供「差异详情」展示）
+  - 输出目录留空：默认落在新版本来源的同级目录
+  - 只有行分隔符不同的文本文件：不算修改、不进补丁，并计入「行分隔符已忽略」计数；仅差一个字节的 `.class` 仍算修改

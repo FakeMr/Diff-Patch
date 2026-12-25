@@ -1,0 +1,437 @@
+package net.transino.diffpatch.service;
+
+import net.transino.diffpatch.config.DiffPatchProperties;
+import net.transino.diffpatch.config.SettingsService;
+import net.transino.diffpatch.domain.ChangeType;
+import net.transino.diffpatch.domain.FileChange;
+import net.transino.diffpatch.domain.PatchRequest;
+import net.transino.diffpatch.domain.PatchResult;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.TreeMap;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+/**
+ * 补丁生成核心逻辑测试：文件夹比对、war 包与文件夹混合比对。
+ */
+@SpringBootTest(properties = "diff-patch.settings-file=target/test-settings.json")
+class PatchGeneratorTest {
+
+    @Autowired
+    private PatchGenerator patchGenerator;
+
+    @Autowired
+    private SettingsService settingsService;
+
+    /** 最大补丁文件数量只认配置（yml），测试里直接改这个配置值来构造超限场景 */
+    @Autowired
+    private DiffPatchProperties properties;
+
+    @TempDir
+    Path tempDir;
+
+    @Test
+    void shouldPickAddedModifiedAndDeletedFiles() throws IOException {
+        Path oldDir = tempDir.resolve("old");
+        Path newDir = tempDir.resolve("new");
+        Path outDir = tempDir.resolve("out");
+        Files.createDirectories(outDir);
+
+        write(oldDir.resolve("WEB-INF/classes/com/demo/Service.class"), "old-class-content");
+        write(oldDir.resolve("WEB-INF/classes/com/demo/Helper.class"), "same-content");
+        write(oldDir.resolve("WEB-INF/web.xml"), "old-xml");
+        write(oldDir.resolve("WEB-INF/classes/Leak.class"), "only-in-old");
+
+        write(newDir.resolve("WEB-INF/classes/com/demo/Service.class"), "new-class-content-v2");
+        write(newDir.resolve("WEB-INF/classes/com/demo/Helper.class"), "same-content");
+        write(newDir.resolve("WEB-INF/web.xml"), "old-xml");
+        write(newDir.resolve("WEB-INF/lib/demo-1.1.0.jar"), "brand-new-jar");
+
+        PatchRequest request = new PatchRequest();
+        request.setNewPath(newDir.toString());
+        request.setOldPath(oldDir.toString());
+        request.setOutputDir(outDir.toString());
+        request.setPatchName("demo");
+
+        PatchResult result = patchGenerator.generate(request, tempDir.resolve("work"),
+                (phase, current, total, message) -> { });
+
+        assertThat(result.getAddedCount()).isEqualTo(1);
+        assertThat(result.getModifiedCount()).isEqualTo(1);
+        assertThat(result.getDeletedCount()).isEqualTo(1);
+        assertThat(result.getUnchangedCount()).isEqualTo(2);
+        assertThat(result.getNewFileCount()).isEqualTo(4);
+
+        Map<String, ChangeType> changed = new TreeMap<String, ChangeType>();
+        for (FileChange change : result.getChanges()) {
+            changed.put(change.getPath(), change.getType());
+        }
+        assertThat(changed).containsEntry("WEB-INF/classes/com/demo/Service.class", ChangeType.MODIFIED)
+                .containsEntry("WEB-INF/lib/demo-1.1.0.jar", ChangeType.ADDED)
+                .containsEntry("WEB-INF/classes/Leak.class", ChangeType.DELETED)
+                .doesNotContainKey("WEB-INF/web.xml");
+
+        Path patchDir = Paths.get(result.getPatchDir());
+        assertThat(patchDir).isDirectory();
+        assertThat(read(patchDir.resolve("WEB-INF/classes/com/demo/Service.class"))).isEqualTo("new-class-content-v2");
+        assertThat(patchDir.resolve("WEB-INF/lib/demo-1.1.0.jar")).exists();
+        assertThat(patchDir.resolve("WEB-INF/web.xml")).doesNotExist();
+        assertThat(patchDir.resolve("WEB-INF/classes/Leak.class")).doesNotExist();
+
+        assertThat(Paths.get(result.getZipFile())).isRegularFile();
+        assertThat(Paths.get(result.getManifestFile())).isRegularFile();
+        List<String> zipEntries = listZipEntries(Paths.get(result.getZipFile()));
+        assertThat(zipEntries).contains("WEB-INF/classes/com/demo/Service.class",
+                "WEB-INF/lib/demo-1.1.0.jar", "patch-manifest.txt");
+    }
+
+    @Test
+    void shouldRejectMixedFormats() throws IOException {
+        Path warFile = tempDir.resolve("app-2.0.0.war");
+        Map<String, String> entries = new TreeMap<String, String>();
+        entries.put("WEB-INF/classes/com/demo/Service.class", "v2");
+        createWar(warFile, entries);
+
+        Path oldDir = tempDir.resolve("old-webapp");
+        write(oldDir.resolve("WEB-INF/classes/com/demo/Service.class"), "v1");
+
+        PatchRequest request = new PatchRequest();
+        request.setNewPath(warFile.toString());
+        request.setOldPath(oldDir.toString());
+        request.setOutputDir(tempDir.resolve("mixed-out").toString());
+
+        assertThatThrownBy(() -> patchGenerator.generate(request, tempDir.resolve("work3"),
+                (phase, current, total, message) -> { }))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("格式不同")
+                .hasMessageContaining("仅支持同格式文件");
+    }
+
+    @Test
+    void shouldRejectWhenDiffFilesExceedMaxPatchFiles() throws IOException {
+        int original = properties.getDefaultMaxPatchFiles();
+        Path oldDir = tempDir.resolve("limit-old");
+        Path newDir = tempDir.resolve("limit-new");
+        for (int i = 1; i <= 5; i++) {
+            write(oldDir.resolve("WEB-INF/classes/C" + i + ".class"), "v1-" + i);
+            write(newDir.resolve("WEB-INF/classes/C" + i + ".class"), "v2-" + i);
+        }
+        Files.createDirectories(tempDir.resolve("limit-out"));
+
+        PatchRequest request = new PatchRequest();
+        request.setNewPath(newDir.toString());
+        request.setOldPath(oldDir.toString());
+        request.setOutputDir(tempDir.resolve("limit-out").toString());
+
+        try {
+            properties.setDefaultMaxPatchFiles(3);
+            assertThatThrownBy(() -> patchGenerator.generate(request, tempDir.resolve("work6"),
+                    (phase, current, total, message) -> { }))
+                    .isInstanceOf(PatchLimitExceededException.class)
+                    .hasMessageContaining("最大补丁文件数量")
+                    .hasMessageContaining("建议升级版本")
+                    .hasMessageContaining("郏高阳");
+        } finally {
+            properties.setDefaultMaxPatchFiles(original);
+        }
+    }
+
+    @Test
+    void shouldCarrySummaryWhenLimitExceeded() throws IOException {
+        int original = properties.getDefaultMaxPatchFiles();
+        Path oldDir = tempDir.resolve("sum-old");
+        Path newDir = tempDir.resolve("sum-new");
+        write(oldDir.resolve("WEB-INF/classes/M1.class"), "old-1");
+        write(oldDir.resolve("WEB-INF/web.xml"), "same");
+        write(newDir.resolve("WEB-INF/classes/M1.class"), "new-1");
+        write(newDir.resolve("WEB-INF/web.xml"), "same");
+        write(newDir.resolve("WEB-INF/classes/Extra.class"), "extra");
+        Files.createDirectories(tempDir.resolve("sum-out"));
+
+        PatchRequest request = new PatchRequest();
+        request.setNewPath(newDir.toString());
+        request.setOldPath(oldDir.toString());
+        request.setOutputDir(tempDir.resolve("sum-out").toString());
+
+        try {
+            properties.setDefaultMaxPatchFiles(1);
+            PatchLimitExceededException error = null;
+            try {
+                patchGenerator.generate(request, tempDir.resolve("work7"),
+                        (phase, current, total, message) -> { });
+            } catch (PatchLimitExceededException e) {
+                error = e;
+            }
+            assertThat(error).isNotNull();
+            assertThat(error.getSummary().getAddedCount()).isEqualTo(1);
+            assertThat(error.getSummary().getModifiedCount()).isEqualTo(1);
+            assertThat(error.getSummary().getDeletedCount()).isZero();
+            assertThat(error.getSummary().getUnchangedCount()).isEqualTo(1);
+            assertThat(error.getSummary().getPatchFileCount()).isEqualTo(2);
+            assertThat(error.getSummary().getNewFileCount()).isEqualTo(3);
+            assertThat(error.getSummary().getOldFileCount()).isEqualTo(2);
+        } finally {
+            properties.setDefaultMaxPatchFiles(original);
+        }
+        // 超限时不产出任何补丁文件
+        assertThat(tempDir.resolve("sum-out").toFile().list()).isEmpty();
+    }
+
+    @Test
+    void shouldIgnoreFilesDifferentOnlyByLineEndings() throws IOException {
+        boolean originalIgnore = settingsService.isIgnoreLineEndings();
+        settingsService.updateSettings(true, null, null, null, null);
+        Path oldDir = tempDir.resolve("eol-old");
+        Path newDir = tempDir.resolve("eol-new");
+        Path outDir = tempDir.resolve("eol-out");
+        Files.createDirectories(outDir);
+
+        // 文本文件：旧版 LF，新版 CRLF，内容一样
+        writeRaw(oldDir.resolve("pages/list.html"), "<html>\n<body>hello</body>\n</html>\n".getBytes(StandardCharsets.UTF_8));
+        writeRaw(newDir.resolve("pages/list.html"),
+                "<html>\r\n<body>hello</body>\r\n</html>\r\n".getBytes(StandardCharsets.UTF_8));
+        // 文本文件：真的改了内容，必须算修改
+        writeRaw(oldDir.resolve("pages/detail.html"), "<html>v1</html>\n".getBytes(StandardCharsets.UTF_8));
+        writeRaw(newDir.resolve("pages/detail.html"), "<html>v2</html>\r\n".getBytes(StandardCharsets.UTF_8));
+        // 二进制文件：只差一个 0x0D 字节也必须算修改（不做行尾归一化）
+        writeRaw(oldDir.resolve("WEB-INF/classes/A.class"),
+                new byte[]{1, 2, 3, 4, 5});
+        writeRaw(newDir.resolve("WEB-INF/classes/A.class"),
+                new byte[]{1, 2, 3, 13, 5});
+        // 未知后缀但内容是纯文本（没有 NUL 字节）：同样忽略行尾差异
+        writeRaw(oldDir.resolve("WEB-INF/classes/custom.zzz"), "a\nb\n".getBytes(StandardCharsets.UTF_8));
+        writeRaw(newDir.resolve("WEB-INF/classes/custom.zzz"), "a\r\nb\r\n".getBytes(StandardCharsets.UTF_8));
+        // 明确是二进制后缀（.bin）：即使只差一个 0x0D 也算修改
+        writeRaw(oldDir.resolve("WEB-INF/classes/blob.bin"), new byte[]{7, 8, 9});
+        writeRaw(newDir.resolve("WEB-INF/classes/blob.bin"), new byte[]{7, 13, 9});
+
+        PatchRequest request = new PatchRequest();
+        request.setNewPath(newDir.toString());
+        request.setOldPath(oldDir.toString());
+        request.setOutputDir(outDir.toString());
+        request.setPatchName("eol");
+
+        PatchResult result = patchGenerator.generate(request, tempDir.resolve("work9"),
+                (phase, current, total, message) -> { });
+
+        assertThat(result.getModifiedCount()).isEqualTo(3);
+        assertThat(result.getAddedCount()).isZero();
+        assertThat(result.getUnchangedCount()).isEqualTo(2);
+        assertThat(result.getLineEndingIgnoredCount()).isEqualTo(2);
+        assertThat(result.getChanges()).extracting(FileChange::getPath)
+                .containsExactlyInAnyOrder("pages/detail.html", "WEB-INF/classes/A.class", "WEB-INF/classes/blob.bin");
+
+        Path patchDir = Paths.get(result.getPatchDir());
+        assertThat(patchDir.resolve("pages/list.html")).doesNotExist();
+        assertThat(patchDir.resolve("WEB-INF/classes/custom.zzz")).doesNotExist();
+        assertThat(patchDir.resolve("pages/detail.html")).exists();
+
+        settingsService.updateSettings(originalIgnore, null, null, null, null);
+    }
+
+    @Test
+    void shouldDefaultOutputDirToNewVersionDirectory() throws IOException {
+        Path base = tempDir.resolve("rel");
+        Path oldDir = base.resolve("old-webapp");
+        Path newDir = base.resolve("new-build");
+        write(oldDir.resolve("WEB-INF/classes/A.class"), "v1");
+        write(newDir.resolve("WEB-INF/classes/A.class"), "v2");
+
+        PatchRequest request = new PatchRequest();
+        request.setNewPath(newDir.toString());
+        request.setOldPath(oldDir.toString());
+        // 不填输出目录
+        request.setOutputDir("");
+
+        PatchResult result = patchGenerator.generate(request, tempDir.resolve("work8"),
+                (phase, current, total, message) -> { });
+
+        assertThat(Paths.get(result.getPatchDir()).getParent()).isEqualTo(base);
+        assertThat(Paths.get(result.getZipFile()).getParent()).isEqualTo(base);
+    }
+
+    @Test
+    void shouldCompareWarAgainstWar() throws IOException {
+        Map<String, String> oldEntries = new TreeMap<String, String>();
+        oldEntries.put("WEB-INF/classes/com/demo/Service.class", "v1");
+        oldEntries.put("WEB-INF/web.xml", "same");
+        Map<String, String> newEntries = new TreeMap<String, String>();
+        newEntries.put("WEB-INF/classes/com/demo/Service.class", "v2");
+        newEntries.put("WEB-INF/web.xml", "same");
+        newEntries.put("WEB-INF/lib/demo-1.1.0.jar", "new-jar");
+
+        Path oldWar = tempDir.resolve("old.war");
+        Path newWar = tempDir.resolve("new.war");
+        createWar(oldWar, oldEntries);
+        createWar(newWar, newEntries);
+
+        PatchRequest request = new PatchRequest();
+        request.setNewPath(newWar.toString());
+        request.setOldPath(oldWar.toString());
+        request.setOutputDir(tempDir.resolve("war-out").toString());
+
+        PatchResult result = patchGenerator.generate(request, tempDir.resolve("work4"),
+                (phase, current, total, message) -> { });
+
+        assertThat(result.getNewSourceType()).isEqualTo("压缩包");
+        assertThat(result.getOldSourceType()).isEqualTo("压缩包");
+        assertThat(result.getAddedCount()).isEqualTo(1);
+        assertThat(result.getModifiedCount()).isEqualTo(1);
+        assertThat(result.getDeletedCount()).isZero();
+        // 未填补丁名 → 默认「旧版本文件名-patch」
+        assertThat(result.getPatchDir()).contains("old-patch-");
+    }
+
+    @Test
+    void shouldUseOldFolderNameAsDefaultPatchName() throws IOException {
+        Path oldDir = tempDir.resolve("order-webapp");
+        Path newDir = tempDir.resolve("new-build");
+        write(oldDir.resolve("WEB-INF/classes/A.class"), "v1");
+        write(newDir.resolve("WEB-INF/classes/A.class"), "v2");
+        Files.createDirectories(tempDir.resolve("default-out"));
+
+        PatchRequest request = new PatchRequest();
+        request.setNewPath(newDir.toString());
+        request.setOldPath(oldDir.toString());
+        request.setOutputDir(tempDir.resolve("default-out").toString());
+
+        PatchResult result = patchGenerator.generate(request, tempDir.resolve("work5"),
+                (phase, current, total, message) -> { });
+
+        assertThat(result.getPatchDir()).contains("order-webapp-patch-");
+        assertThat(result.getZipFile()).contains("order-webapp-patch-");
+    }
+
+    @Test
+    void shouldIgnoreClassFilesDiffOnlyInCompileNoise() throws IOException {
+        boolean originalSwitch = settingsService.isIgnoreClassCompileNoise();
+        try {
+            Path oldDir = tempDir.resolve("cls-old");
+            Path newDir = tempDir.resolve("cls-new");
+            Files.createDirectories(tempDir.resolve("cls-out-off"));
+            Files.createDirectories(tempDir.resolve("cls-out-on"));
+
+            // 只差 @lombok.Generated（CLASS 保留注解，运行时不可见）→ 属于编译噪音
+            writeRaw(oldDir.resolve("WEB-INF/classes/com/demo/NoiseOnly.class"),
+                    classBytes(false, "hello"));
+            writeRaw(newDir.resolve("WEB-INF/classes/com/demo/NoiseOnly.class"),
+                    classBytes(true, "hello"));
+            // 字符串常量真的变了 → 必须算修改，即使开了开关
+            writeRaw(oldDir.resolve("WEB-INF/classes/com/demo/RealChange.class"),
+                    classBytes(true, "hello"));
+            writeRaw(newDir.resolve("WEB-INF/classes/com/demo/RealChange.class"),
+                    classBytes(true, "hello v2"));
+
+            // 开关关闭（默认）：两个都算修改
+            settingsService.updateSettings(null, null, null, false, null);
+            PatchResult off = patchGenerator.generate(requestOf(newDir, oldDir, tempDir.resolve("cls-out-off")),
+                    tempDir.resolve("work10"), (phase, current, total, message) -> { });
+            assertThat(off.getModifiedCount()).isEqualTo(2);
+            assertThat(off.getClassNoiseIgnoredCount()).isZero();
+
+            // 开关打开：只剩真正改了常量那个，另一个按未变化忽略
+            settingsService.updateSettings(null, null, null, true, null);
+            PatchResult on = patchGenerator.generate(requestOf(newDir, oldDir, tempDir.resolve("cls-out-on")),
+                    tempDir.resolve("work11"), (phase, current, total, message) -> { });
+            assertThat(on.getModifiedCount()).isEqualTo(1);
+            assertThat(on.getClassNoiseIgnoredCount()).isEqualTo(1);
+            assertThat(on.getChanges()).extracting(FileChange::getPath)
+                    .containsExactly("WEB-INF/classes/com/demo/RealChange.class");
+            assertThat(Paths.get(on.getPatchDir())
+                    .resolve("WEB-INF/classes/com/demo/NoiseOnly.class")).doesNotExist();
+            assertThat(Paths.get(on.getPatchDir())
+                    .resolve("WEB-INF/classes/com/demo/RealChange.class")).exists();
+        } finally {
+            settingsService.updateSettings(null, null, null, originalSwitch, null);
+        }
+    }
+
+    private PatchRequest requestOf(Path newDir, Path oldDir, Path outDir) {
+        PatchRequest request = new PatchRequest();
+        request.setNewPath(newDir.toString());
+        request.setOldPath(oldDir.toString());
+        request.setOutputDir(outDir.toString());
+        request.setPatchName("cls");
+        return request;
+    }
+
+    /**
+     * 造一个最小的 .class：一个常量字段 + 一个返回常量的静态方法。
+     *
+     * @param withGeneratedMarker 是否给字段加 {@code @lombok.Generated}（CLASS 保留注解）
+     * @param text                字符串常量的内容
+     */
+    private byte[] classBytes(boolean withGeneratedMarker, String text) {
+        org.objectweb.asm.ClassWriter writer = new org.objectweb.asm.ClassWriter(0);
+        writer.visit(org.objectweb.asm.Opcodes.V1_8,
+                org.objectweb.asm.Opcodes.ACC_PUBLIC | org.objectweb.asm.Opcodes.ACC_SUPER,
+                "com/demo/Demo", null, "java/lang/Object", null);
+        org.objectweb.asm.FieldVisitor field = writer.visitField(
+                org.objectweb.asm.Opcodes.ACC_PRIVATE | org.objectweb.asm.Opcodes.ACC_STATIC | org.objectweb.asm.Opcodes.ACC_FINAL,
+                "TEXT", "Ljava/lang/String;", null, text);
+        if (withGeneratedMarker) {
+            field.visitAnnotation("Llombok/Generated;", false);
+        }
+        field.visitEnd();
+        org.objectweb.asm.MethodVisitor method = writer.visitMethod(
+                org.objectweb.asm.Opcodes.ACC_PUBLIC | org.objectweb.asm.Opcodes.ACC_STATIC,
+                "get", "()Ljava/lang/String;", null, null);
+        method.visitCode();
+        method.visitLdcInsn(text);
+        method.visitInsn(org.objectweb.asm.Opcodes.ARETURN);
+        method.visitMaxs(1, 0);
+        method.visitEnd();
+        writer.visitEnd();
+        return writer.toByteArray();
+    }
+
+    private void write(Path file, String content) throws IOException {
+        Files.createDirectories(file.getParent());
+        Files.write(file, content.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private void writeRaw(Path file, byte[] content) throws IOException {
+        Files.createDirectories(file.getParent());
+        Files.write(file, content);
+    }
+
+    private String read(Path file) throws IOException {
+        return new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
+    }
+
+    private void createWar(Path war, Map<String, String> entries) throws IOException {
+        try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(war))) {
+            for (Map.Entry<String, String> entry : entries.entrySet()) {
+                zos.putNextEntry(new ZipEntry(entry.getKey()));
+                zos.write(entry.getValue().getBytes(StandardCharsets.UTF_8));
+                zos.closeEntry();
+            }
+        }
+    }
+
+    private List<String> listZipEntries(Path zip) throws IOException {
+        List<String> names = new ArrayList<String>();
+        try (java.util.zip.ZipFile zipFile = new java.util.zip.ZipFile(zip.toFile())) {
+            java.util.Enumeration<? extends ZipEntry> e = zipFile.entries();
+            while (e.hasMoreElements()) {
+                names.add(e.nextElement().getName());
+            }
+        }
+        return names;
+    }
+}

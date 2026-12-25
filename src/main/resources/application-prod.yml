@@ -1,0 +1,13 @@
+server:
+  port: 8080
+
+logging:
+  level:
+    root: info
+    net.transino.diffpatch: info
+  file:
+    name: logs/diff-patch.log
+  logback:
+    rollingpolicy:
+      max-file-size: 50MB
+      max-history: 30

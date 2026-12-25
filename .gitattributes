@@ -1,0 +1,32 @@
+# 仓库内一律存 LF，避免 Windows / Linux 协作时整文件被判为改动
+* text=auto eol=lf
+
+# Windows 批处理必须 CRLF，否则 cmd 解析会出错
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# mvnw 是 sh 脚本，必须 LF
+mvnw text eol=lf
+
+# 二进制文件不做换行符转换
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.jar binary
+*.war binary
+*.zip binary
+*.class binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.eot binary
+
+# 补丁文件也按原样保存，避免被打成文本
+*.patch -text
+*.diff -text
+
+# GitHub 语言统计：把 index.html / 静态资源算进去，避免仓库被识别成纯 HTML
+*.js linguist-detectable=true
+*.css linguist-detectable=true

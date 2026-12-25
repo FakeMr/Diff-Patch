@@ -1,0 +1,671 @@
+(function () {
+  var PHASE_LABEL = {
+    PENDING: "排队中",
+    SCAN: "扫描文件",
+    COMPARE: "比对文件内容",
+    COPY: "写入差异文件",
+    ZIP: "压缩补丁包",
+    DONE: "已完成",
+    FAILED: "失败"
+  };
+
+  var state = { taskId: null, timer: null, result: null, tab: "changed", env: {}, settings: null,
+    limitSummary: null, outputTouched: false, pickerUnavailable: false };
+  var $ = function (id) { return document.getElementById(id); };
+
+  function toast(message, isError) {
+    var el = $("toast");
+    el.textContent = message || "";
+    el.className = "toast show" + (isError ? " err" : "");
+    clearTimeout(el._t);
+    el._t = setTimeout(function () { el.className = "toast"; }, 3200);
+  }
+
+  function showError(message) {
+    var box = $("errBox");
+    if (!message) { box.className = "err-box"; box.textContent = ""; return; }
+    box.className = "err-box show";
+    box.textContent = message;
+  }
+
+  function humanSize(bytes) {
+    if (bytes === null || bytes === undefined || isNaN(bytes)) { return "-"; }
+    var units = ["B", "KB", "MB", "GB", "TB"];
+    var value = Number(bytes), index = 0;
+    while (value >= 1024 && index < units.length - 1) { value = value / 1024; index++; }
+    return value.toFixed(index === 0 ? 0 : (value >= 100 ? 0 : 1)) + " " + units[index];
+  }
+
+  function num(value) { return (value === null || value === undefined) ? 0 : Number(value); }
+
+  // 补丁名默认值预览：旧版本目录名 / war 文件名（去掉后缀）+ -patch
+  function updateNamePlaceholder() {
+    var oldPath = ($("oldPath").value || "").trim();
+    if (!oldPath) {
+      $("patchName").placeholder = "留空即 patch（默认取旧版本名称）";
+      return;
+    }
+    var name = oldPath.replace(/\\/g, "/").split("/").pop() || "";
+    if (/\.(war|zip|jar)$/i.test(name)) { name = name.replace(/\.(war|zip|jar)$/i, ""); }
+    $("patchName").placeholder = "留空即 " + (name ? name + "-patch" : "patch");
+  }
+
+  // ---------------- 对比模式（本机对比 / 服务器对比）
+  function currentPickerMode() {
+    return (state.settings && state.settings.pickerMode) || "local";
+  }
+
+  function isBrowserMode() { return currentPickerMode() === "browser"; }
+
+  // 设置里的「对比模式」是单选框
+  function setPickerModeRadio(value) {
+    var nodes = document.getElementsByName("pickerMode");
+    for (var i = 0; i < nodes.length; i++) {
+      nodes[i].checked = (nodes[i].value === value);
+    }
+  }
+
+  function getPickerModeRadio() {
+    var nodes = document.getElementsByName("pickerMode");
+    for (var i = 0; i < nodes.length; i++) {
+      if (nodes[i].checked) { return nodes[i].value; }
+    }
+    return "local";
+  }
+
+  // 版本过期：顶部红条提示 + 禁用所有选路径和生成按钮（后端接口同样会拒绝）
+  function applyExpiry() {
+    var env = state.env || {};
+    if (!env.expired) {
+      return;
+    }
+    var bar = $("expiredBar");
+    if (bar) {
+      bar.textContent = env.expiredMessage
+        || ("该版本已经过期，请使用新版本（有效期至 " + (env.expireDate || "-") + "）");
+      bar.style.display = "block";
+    }
+    ["btnNewDir", "btnNewWar", "btnOldDir", "btnOldWar", "btnOutDir", "btnGenerate"].forEach(function (id) {
+      if ($(id)) { $(id).disabled = true; }
+    });
+    toast((env.expiredMessage || "该版本已经过期，请使用新版本"), true);
+  }
+
+  // 按当前模式调整按钮文案与提示
+  function applyPickerMode() {
+    var browser = isBrowserMode();
+    $("btnNewDir").textContent = browser ? "上传文件夹" : "选择文件夹";
+    $("btnNewWar").textContent = browser ? "上传 war 包" : "选择 war 包";
+    $("btnOldDir").textContent = browser ? "上传文件夹" : "选择文件夹";
+    $("btnOldWar").textContent = browser ? "上传 war 包" : "选择 war 包";
+    $("btnOutDir").textContent = "选择目录";
+    $("btnOutDir").disabled = browser || state.pickerUnavailable === true;
+    $("outputDir").placeholder = browser
+      ? "留空则输出到服务器上上传文件所在目录，也可手填服务器上的绝对路径"
+      : "留空默认与新版本同目录，例如 D:\\release\\patches";
+    $("pickerModeHint").innerHTML = browser
+      ? "当前对比模式：<b>服务器对比</b> —— 在浏览器里选文件夹或 war 包，上传到服务器（jar 所在目录下的 uploads）再比对；可在设置里切换"
+      : "当前对比模式：<b>本机对比</b> —— 直接选本机真实路径，不上传文件（工具跑在自己电脑上时最快）；可在设置里切换";
+  }
+
+  // 浏览器上传：把选中的文件夹 / 压缩包传到服务端，拿到临时目录路径
+  function uploadSelection(kind, targetId, btn) {
+    var input = kind === "folder" ? $("pickFolder") : $("pickArchive");
+    var files = Array.prototype.slice.call(input.files || []);
+    if (!files.length) { return; }
+    var raw = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "上传中 0%";
+
+    var form = new FormData();
+    form.append("kind", kind);
+    var bytes = 0;
+    files.forEach(function (file) {
+      var relative = file.webkitRelativePath || file.name;
+      bytes += file.size;
+      form.append("relativePaths", relative);
+      form.append("files", file, file.name);
+    });
+
+    var xhr = new XMLHttpRequest();
+    xhr.open("POST", "api/source/upload");
+    xhr.upload.onprogress = function (e) {
+      if (e.lengthComputable) {
+        btn.textContent = "上传中 " + Math.round(e.loaded / e.total * 100) + "%";
+      }
+    };
+    xhr.onload = function () {
+      btn.disabled = false;
+      btn.textContent = raw;
+      var res = null;
+      try { res = JSON.parse(xhr.responseText); } catch (e) { res = null; }
+      if (!res || !res.ok) {
+        toast((res && res.message) || ("上传失败，HTTP " + xhr.status), true);
+        return;
+      }
+      $(targetId).value = res.data.path;
+      updateNamePlaceholder();
+      if (targetId === "outputDir") { state.outputTouched = true; }
+      if (targetId === "newPath") { updateOutputDefault(); }
+      toast("已上传 " + res.data.fileCount + " 个文件（" + humanSize(res.data.bytes) + "），路径已填入");
+    };
+    xhr.onerror = function () {
+      btn.disabled = false;
+      btn.textContent = raw;
+      toast("上传失败：网络或服务端异常", true);
+    };
+    xhr.send(form);
+  }
+
+  // 统一的「选来源」入口：按模式走系统对话框或浏览器上传
+  function chooseSource(kind, ext, inputId, btn, title) {
+    if (!isBrowserMode()) {
+      pick(kind, ext, inputId, btn, title);
+      return;
+    }
+    if (kind !== "dir") {
+      // 压缩包：单文件选择
+      $("pickArchive").onchange = function () { uploadSelection("archive", inputId, btn); };
+      $("pickArchive").value = "";
+      $("pickArchive").click();
+      return;
+    }
+    $("pickFolder").onchange = function () { uploadSelection("folder", inputId, btn); };
+    $("pickFolder").value = "";
+    $("pickFolder").click();
+  }
+
+  // ---------------- 路径选择（走服务端系统对话框）
+  function pick(type, ext, inputId, btn, title) {
+    var raw = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = "选择中…";
+    var url = "api/path/pick?type=" + encodeURIComponent(type)
+      + (ext ? "&ext=" + encodeURIComponent(ext) : "")
+      + (title ? "&title=" + encodeURIComponent(title) : "");
+    fetch(url).then(function (r) { return r.json(); }).then(function (res) {
+      if (!res.ok) { toast(res.message || "打开选择框失败", true); return; }
+      if (res.data && res.data.path) {
+        $(inputId).value = res.data.path;
+        updateNamePlaceholder();
+        if (inputId === "outputDir") { state.outputTouched = true; }
+        if (inputId === "newPath") { updateOutputDefault(); }
+      }
+    }).catch(function (e) {
+      toast("请求失败：" + e.message, true);
+    }).then(function () {
+      btn.disabled = false;
+      btn.textContent = raw;
+    });
+  }
+
+  // 输出目录默认与新版本同目录（新版本是文件夹则取它的上级目录）
+  function parentDirOf(path) {
+    var normalized = path.replace(/\\/g, "/").replace(/\/+$/, "");
+    var index = normalized.lastIndexOf("/");
+    if (index <= 1) { return ""; }
+    return normalized.substring(0, index);
+  }
+
+  function updateOutputDefault() {
+    // 浏览器上传模式下来源是服务端临时目录，不自动填这个临时路径，留空由服务端决定
+    if (isBrowserMode()) { return; }
+    var newPath = ($("newPath").value || "").trim();
+    if (state.outputTouched) { return; }
+    if (!newPath) { $("outputDir").value = ""; return; }
+    var dir = parentDirOf(newPath);
+    $("outputDir").value = dir ? dir.replace(/\//g, "\\") : "";
+  }
+
+  // ---------------- 生成
+  function generate() {
+    // 版本有效期：后端在 /api/patch/env 里给出，页面上先拦一层，避免白跑一次请求
+    if (state.env && state.env.expired) {
+      toast(state.env.expiredMessage || "该版本已经过期，请使用新版本", true);
+      return;
+    }
+    var newPath = $("newPath").value.trim();
+    var oldPath = $("oldPath").value.trim();
+    if (!newPath) { toast("请选择或填写新版本地址", true); return; }
+    if (!oldPath) { toast("请选择或填写旧版本地址", true); return; }
+
+    // 输出目录留空时自动取新版本所在目录（浏览器上传模式下留空交给服务端）
+    if (!isBrowserMode() && !$("outputDir").value.trim()) { updateOutputDefault(); }
+    var outputDir = $("outputDir").value.trim();
+    if (!outputDir && !isBrowserMode()) { toast("请选择或填写输出目录", true); return; }
+
+    // 前端先做一次格式一致性校验：文件夹 与 war/zip/jar 包不能混比
+    var archivePattern = /\.(war|zip|jar)$/i;
+    var newIsArchive = archivePattern.test(newPath);
+    var oldIsArchive = archivePattern.test(oldPath);
+    if (newIsArchive !== oldIsArchive) {
+      var formatMsg = "两个来源的格式不同（新版本：" + (newIsArchive ? "压缩包" : "文件夹")
+        + "，旧版本：" + (oldIsArchive ? "压缩包" : "文件夹")
+        + "），目前仅支持同格式文件：同为文件夹，或同为 war / zip / jar 包";
+      showError(formatMsg);
+      toast("目前仅支持同格式文件", true);
+      return;
+    }
+
+    showError("");
+    $("detailLine").className = "detail-line";
+    state.limitSummary = null;
+    $("resultCard").className = "card result-card";
+    $("progressCard").className = "card progress-card show";
+    $("btnGenerate").disabled = true;
+    setProgress("PENDING", 0, 0, "正在提交任务");
+
+    var payload = {
+      newPath: newPath,
+      oldPath: oldPath,
+      outputDir: outputDir,
+      patchName: $("patchName").value.trim()
+    };
+    fetch("api/patch/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    }).then(function (r) { return r.json(); }).then(function (res) {
+      if (!res.ok) { throw new Error(res.message || "提交失败"); }
+      state.taskId = res.data.taskId;
+      poll();
+    }).catch(function (e) {
+      $("btnGenerate").disabled = false;
+      $("progressCard").className = "card progress-card";
+      showError("生成失败：" + e.message);
+      toast(e.message, true);
+    });
+  }
+
+  function setProgress(phase, current, total, message) {
+    $("pPhase").textContent = PHASE_LABEL[phase] || phase;
+    var pct = 0;
+    if (total > 0) { pct = Math.min(100, Math.round(current * 100 / total)); }
+    $("pPct").textContent = pct + "%";
+    var bar = $("pBar");
+    bar.className = "bar" + (total > 0 ? "" : " indeterminate");
+    bar.firstElementChild.style.width = (total > 0 ? pct : 35) + "%";
+    $("pMsg").textContent = message || "";
+  }
+
+  function poll() {
+    clearInterval(state.timer);
+    state.timer = setInterval(function () {
+      fetch("api/patch/tasks/" + state.taskId)
+        .then(function (r) { return r.json(); })
+        .then(function (res) {
+          if (!res.ok) { throw new Error(res.message || "任务查询失败"); }
+          var task = res.data;
+          setProgress(task.phase, num(task.current), num(task.total), task.message);
+          if (task.state === "SUCCESS") {
+            stopPolling();
+            setProgress("DONE", num(task.total), num(task.total), "补丁生成完成");
+            renderResult(task.result);
+            $("btnGenerate").disabled = false;
+            toast("补丁生成完成");
+          } else if (task.state === "FAILED") {
+            stopPolling();
+            $("btnGenerate").disabled = false;
+            $("progressCard").className = "card progress-card";
+            showError(task.error || task.message || "生成失败");
+            if (task.summary) {
+              state.limitSummary = task.summary;
+              $("detailLine").className = "detail-line show";
+            } else {
+              state.limitSummary = null;
+              $("detailLine").className = "detail-line";
+            }
+            toast(task.error || "生成失败", true);
+          }
+        }).catch(function (e) {
+          stopPolling();
+          $("btnGenerate").disabled = false;
+          showError("查询任务失败：" + e.message);
+        });
+    }, 600);
+  }
+
+  function stopPolling() {
+    clearInterval(state.timer);
+    state.timer = null;
+  }
+
+  // ---------------- 结果渲染
+  function renderResult(result) {
+    if (!result) { return; }
+    state.result = result;
+    $("detailLine").className = "detail-line";
+    state.limitSummary = null;
+    $("resultCard").className = "card result-card show";
+    $("sAdded").textContent = num(result.addedCount);
+    $("sModified").textContent = num(result.modifiedCount);
+    $("sDeleted").textContent = num(result.deletedCount);
+    $("sUnchanged").textContent = num(result.unchangedCount);
+    $("sSize").textContent = humanSize(result.zipBytes);
+    $("rPatchDir").textContent = result.patchDir || "-";
+    $("rZip").textContent = result.zipFile || "-";
+    $("resultSub").textContent = "新版本：" + (result.newSourceType || "")
+      + "　旧版本：" + (result.oldSourceType || "")
+      + "　耗时：" + (num(result.durationMs) / 1000).toFixed(1) + "s"
+      + "　写入：" + humanSize(result.copiedBytes)
+      + (num(result.lineEndingIgnoredCount) > 0
+        ? "　仅行分隔符不同已忽略：" + num(result.lineEndingIgnoredCount) + " 个" : "")
+      + (num(result.classNoiseIgnoredCount) > 0
+        ? "　class 编译差异已忽略：" + num(result.classNoiseIgnoredCount) + " 个" : "");
+
+    $("btnDownload").href = "api/patch/tasks/" + state.taskId + "/download";
+    $("tabCountChanged").textContent = "(" + (num(result.addedCount) + num(result.modifiedCount)) + ")";
+    $("tabCountDeleted").textContent = "(" + num(result.deletedCount) + ")";
+    $("filter").value = "";
+    renderList();
+    if (result.detailTruncated) {
+      toast("差异过多，页面只展示前 " + result.changes.length + " 条，完整清单见 patch-manifest.txt", true);
+    }
+    $("resultCard").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  // 把差异列表按相对路径聚成目录树：{ name, path, dirs: {}, files: [], count }
+  function buildTree(items) {
+    var root = { name: "", path: "", dirs: {}, files: [], count: 0 };
+    items.forEach(function (change) {
+      var parts = String(change.path || "").split("/").filter(function (part) { return part !== ""; });
+      var node = root;
+      node.count++;
+      for (var i = 0; i < parts.length - 1; i++) {
+        var name = parts[i];
+        if (!node.dirs[name]) {
+          node.dirs[name] = { name: name, path: parts.slice(0, i + 1).join("/"), dirs: {}, files: [], count: 0 };
+        }
+        node = node.dirs[name];
+        node.count++;
+      }
+      node.files.push({ name: parts.length ? parts[parts.length - 1] : change.path, change: change });
+    });
+    return root;
+  }
+
+  function renderTreeNode(node, depth) {
+    var indent = ' style="padding-left:' + (depth * 16 + 12) + 'px"';
+    var html = "";
+    Object.keys(node.dirs).sort(function (a, b) { return a.localeCompare(b, "zh"); }).forEach(function (name) {
+      var child = node.dirs[name];
+      html += '<div class="tree-dir"' + indent + '><span class="arrow">▼</span>'
+        + '<span class="dir-name">' + escapeHtml(child.name) + '</span>'
+        + '<span class="cnt">' + child.count + " 个文件</span></div>"
+        + '<div class="tree-children">' + renderTreeNode(child, depth + 1) + "</div>";
+    });
+    node.files.sort(function (a, b) { return a.name.localeCompare(b.name, "zh"); }).forEach(function (item) {
+      var change = item.change;
+      var type = change.type;
+      var label = type === "ADDED" ? "新增" : (type === "MODIFIED" ? "修改" : "删除");
+      var size = type === "DELETED" ? humanSize(change.oldSize) : humanSize(change.newSize);
+      html += '<div class="tree-file"' + indent + '><span class="badge ' + type + '">' + label + "</span>"
+        + '<span class="name">' + escapeHtml(item.name) + '</span>'
+        + '<span class="num">' + size + "</span></div>";
+    });
+    return html;
+  }
+
+  function renderList() {
+    var result = state.result;
+    var container = $("filelist");
+    if (!result) { container.innerHTML = '<div class="empty">暂无数据</div>'; return; }
+    var filter = $("filter").value.trim().toLowerCase();
+    var items = (result.changes || []).filter(function (change) {
+      if (state.tab === "changed" && change.type === "DELETED") { return false; }
+      if (state.tab === "deleted" && change.type !== "DELETED") { return false; }
+      if (filter && change.path.toLowerCase().indexOf(filter) === -1) { return false; }
+      return true;
+    });
+
+    if (!items.length) {
+      container.innerHTML = '<div class="empty">' + (state.tab === "deleted" ? "没有文件被删除" : "没有差异文件") + "</div>";
+      return;
+    }
+
+    var limit = 1000;
+    var shown = items.slice(0, limit);
+    var tree = buildTree(shown);
+    var more = items.length > limit
+      ? '<div class="empty">仅展示前 ' + limit + " 条，共 " + items.length + " 条</div>" : "";
+
+    container.innerHTML = '<div class="tree"><div class="tree-head"><span>目录 / 文件（点击目录可展开收起）</span>'
+      + "<span>大小</span></div>" + renderTreeNode(tree, 0) + "</div>" + more;
+  }
+
+  function setAllCollapsed(collapsed) {
+    Array.prototype.forEach.call($("filelist").querySelectorAll(".tree-dir"), function (dir) {
+      var children = dir.nextElementSibling;
+      dir.classList.toggle("collapsed", collapsed);
+      if (children) { children.classList.toggle("collapsed", collapsed); }
+    });
+  }
+
+  function escapeHtml(text) {
+    return String(text).replace(/[&<>"']/g, function (ch) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch];
+    });
+  }
+
+  // ---------------- 设置弹框（最大补丁文件数量不走页面设置，只认 application.yml）
+  function openSettings() {
+    var settings = state.settings || {};
+    var defaults = settings.defaultTextExtensions || [];
+    $("ignoreEol").checked = !!settings.ignoreLineEndings;
+    $("eolTip").textContent = "application.yml 默认：" + (settings.defaultIgnoreLineEndings ? "开启" : "关闭")
+      + "；开启后只是换了行尾的文本文件不算修改、不会进补丁";
+    $("manifestOn").checked = !!settings.manifestEnabled;
+    $("manifestTip").textContent = "application.yml 默认：" + (settings.defaultManifestEnabled ? "开启" : "关闭")
+      + "；清单里会列出新增 / 修改 / 删除的文件";
+    $("ignoreClassNoise").checked = !!settings.ignoreClassCompileNoise;
+    $("classNoiseTip").textContent = "application.yml 默认："
+      + (settings.defaultIgnoreClassCompileNoise ? "开启" : "关闭")
+      + "；开启后重新编译但字节码、常量内容、RUNTIME 注解都一致的 .class 不算修改（调试信息、@Generated、常量池顺序不影响运行）";
+    setPickerModeRadio(settings.pickerMode || "local");
+    $("pickerModeTip").textContent = "application.yml 默认：" + (settings.defaultPickerMode === "browser"
+      ? "服务器对比" : "本机对比")
+      + "；本机对比直接选本机真实路径（不上传、最快）；服务器对比是页面把文件夹 / war 包上传到服务器（jar 所在目录下的 uploads）后比对，上传目录启动时会清理超过 24 小时的内容";
+    $("textExt").value = (settings.textExtensions || []).join(", ");
+    $("textExtTip").textContent = defaults.length
+      ? "默认列表来自 application.yml（共 " + defaults.length + " 项）：" + defaults.join("、")
+        + "。用逗号或空格分隔，只写后缀；清空后保存即恢复这份默认；.class / .jar 等二进制后缀始终逐字节比"
+      : "application.yml 里没有配置文本后缀，未列出的文件按内容判断（前 4KB 无 NUL 字节当作文本）";
+    renderSettingsFileTip();
+    $("settingsErr").className = "err-box";
+    $("settingsErr").textContent = "";
+    $("settingsModal").className = "modal show";
+  }
+
+  function closeSettings() {
+    $("settingsModal").className = "modal";
+  }
+
+  // 设置弹框最下面一行：告诉用户这些配置存在哪个 json 文件里
+  function renderSettingsFileTip() {
+    var file = (state.settings && state.settings.settingsFile) || "";
+    $("settingsFileTip").innerHTML = file
+      ? "页面配置保存在 " + "<code>" + escapeHtml(file) + "</code>"
+        + "（对比模式、忽略行分隔符、清单、忽略 class 编译差异、文本后缀；最大补丁文件数量只认 application.yml）"
+      : "页面配置保存在服务端的 settings.json，路径由 application.yml 的 <code>diff-patch.settings-file</code> 决定";
+  }
+
+  // ---------------- 深色 / 浅色主题（存在浏览器本地，下次打开沿用；默认浅色）
+  function applyTheme(mode) {
+    var dark = mode === "dark";
+    document.body.classList.toggle("dark", dark);
+    if ($("btnTheme")) {
+      $("btnTheme").title = dark ? "切换到浅色模式" : "切换到深色模式";
+    }
+    try { localStorage.setItem("diff-patch-theme", dark ? "dark" : "light"); } catch (e) { /* 忽略 */ }
+  }
+
+  // 后缀输入框：支持逗号 / 空格分隔，去前导点和空格，转小写
+  function parseExtensions(text) {
+    var result = [];
+    String(text || "").split(/[,，\s]+/).forEach(function (part) {
+      var value = part.trim().replace(/^\.+/, "").toLowerCase();
+      if (value && result.indexOf(value) === -1) { result.push(value); }
+    });
+    return result;
+  }
+
+  function saveSettings() {
+    var btn = $("btnSaveSettings");
+    btn.disabled = true;
+    fetch("api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ignoreLineEndings: $("ignoreEol").checked,
+        manifestEnabled: $("manifestOn").checked,
+        ignoreClassCompileNoise: $("ignoreClassNoise").checked,
+        pickerMode: getPickerModeRadio(),
+        textExtensions: parseExtensions($("textExt").value)
+      })
+    }).then(function (r) { return r.json(); }).then(function (res) {
+      btn.disabled = false;
+      if (!res.ok) {
+        $("settingsErr").className = "err-box show";
+        $("settingsErr").textContent = res.message || "保存失败";
+        return;
+      }
+      state.settings = state.settings || {};
+      state.settings.ignoreLineEndings = res.data.ignoreLineEndings;
+      state.settings.manifestEnabled = res.data.manifestEnabled;
+      state.settings.ignoreClassCompileNoise = res.data.ignoreClassCompileNoise;
+      if (res.data.pickerMode) { state.settings.pickerMode = res.data.pickerMode; }
+      applyPickerMode();
+      state.settings.textExtensions = res.data.textExtensions;
+      closeSettings();
+      toast("设置已保存");
+    }).catch(function (e) {
+      btn.disabled = false;
+      $("settingsErr").className = "err-box show";
+      $("settingsErr").textContent = "保存失败：" + e.message;
+    });
+  }
+
+  // ---------------- 差异详情（超限时的统计弹框）
+  function showDiffDetail() {
+    var summary = state.limitSummary;
+    if (!summary) { toast("没有可展示的差异统计", true); return; }
+    $("summarySub").textContent = "本次未生成补丁：需写入补丁的文件 " + num(summary.patchFileCount)
+      + " 个（新增 " + num(summary.addedCount) + " + 修改 " + num(summary.modifiedCount) + "）";
+    var tiles = [
+      { k: "新增文件", v: num(summary.addedCount), cls: "add" },
+      { k: "修改文件", v: num(summary.modifiedCount), cls: "mod" },
+      { k: "删除文件", v: num(summary.deletedCount), cls: "del" },
+      { k: "未变化", v: num(summary.unchangedCount), cls: "" },
+      { k: "新版本文件总数", v: num(summary.newFileCount), cls: "" },
+      { k: "旧版本文件总数", v: num(summary.oldFileCount), cls: "" }
+    ];
+    $("summaryStats").innerHTML = tiles.map(function (tile) {
+      return '<div class="stat ' + tile.cls + '"><div class="k">' + tile.k + '</div><div class="v">'
+        + tile.v + "</div></div>";
+    }).join("");
+    $("summaryModal").className = "modal show";
+  }
+
+  function closeSummary() {
+    $("summaryModal").className = "modal";
+  }
+
+  // ---------------- 打开目录
+  function openTask(target) {    if (!state.taskId) { toast("还没有可打开的补丁", true); return; }
+    fetch("api/patch/tasks/" + state.taskId + "/open", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ target: target })
+    }).then(function (r) { return r.json(); }).then(function (res) {
+      if (!res.ok) { toast(res.message || "打开失败", true); }
+    }).catch(function (e) { toast("打开失败：" + e.message, true); });
+  }
+
+  // ---------------- 初始化
+  function init() {
+    $("btnNewDir").onclick = function () { chooseSource("dir", "", "newPath", this, "选择新版本文件夹"); };
+    $("btnNewWar").onclick = function () { chooseSource("file", "war", "newPath", this, "选择新版本 war 包"); };
+    $("btnOldDir").onclick = function () { chooseSource("dir", "", "oldPath", this, "选择旧版本文件夹"); };
+    $("btnOldWar").onclick = function () { chooseSource("file", "war", "oldPath", this, "选择旧版本 war 包"); };
+    $("btnOutDir").onclick = function () { pick("dir", "", "outputDir", this, "选择补丁输出目录"); };
+    $("btnGenerate").onclick = generate;
+    $("btnOpenDir").onclick = function () { openTask("patchDir"); };
+    $("btnOpenOut").onclick = function () { openTask("zip"); };
+    $("filter").oninput = renderList;
+    $("btnExpandAll").onclick = function () { setAllCollapsed(false); };
+    $("btnCollapseAll").onclick = function () { setAllCollapsed(true); };
+    // 点击目录行展开 / 收起它下面的内容
+    $("filelist").addEventListener("click", function (e) {
+      var dir = e.target && e.target.closest ? e.target.closest(".tree-dir") : null;
+      if (!dir) { return; }
+      var children = dir.nextElementSibling;
+      dir.classList.toggle("collapsed");
+      if (children && children.classList.contains("tree-children")) {
+        children.classList.toggle("collapsed");
+      }
+    });
+    $("oldPath").oninput = updateNamePlaceholder;
+    updateNamePlaceholder();
+
+    $("btnSettings").onclick = openSettings;
+    $("btnTheme").title = document.body.classList.contains("dark") ? "切换到浅色模式" : "切换到深色模式";
+    $("btnTheme").onclick = function () {
+      applyTheme(document.body.classList.contains("dark") ? "light" : "dark");
+    };
+    $("btnDiffDetail").onclick = showDiffDetail;
+    $("btnCloseSummary").onclick = closeSummary;
+    $("btnCloseSummary2").onclick = closeSummary;
+    $("summaryModal").onclick = function (e) {
+      if (e.target === this) { closeSummary(); }
+    };
+    $("newPath").oninput = updateOutputDefault;
+    $("outputDir").oninput = function () { state.outputTouched = true; };
+    $("btnCloseSettings").onclick = closeSettings;
+    $("btnCancelSettings").onclick = closeSettings;
+    $("btnSaveSettings").onclick = saveSettings;
+    $("btnResetExt").onclick = function () {
+      var defaults = (state.settings && state.settings.defaultTextExtensions) || [];
+      $("textExt").value = defaults.join(", ");
+    };
+    // 设置弹框只允许用 × / 取消 / 保存关闭，点旁边空白不关，避免误操作丢配置
+    $("settingsModal").onclick = function (e) {
+      if (e.target === this) { e.stopPropagation(); }
+    };
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") { closeSettings(); closeSummary(); }
+    });
+
+    Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (tab) {
+      tab.onclick = function () {
+        Array.prototype.forEach.call(document.querySelectorAll(".tab"), function (t) {
+          t.className = "tab";
+        });
+        tab.className = "tab active";
+        state.tab = tab.getAttribute("data-tab");
+        renderList();
+      };
+    });
+
+    fetch("api/patch/env").then(function (r) { return r.json(); }).then(function (res) {
+      if (!res.ok) { return; }
+      state.env = res.data || {};
+      applyExpiry();
+      state.pickerUnavailable = state.env.pickerAvailable === false;
+      if (state.pickerUnavailable && !isBrowserMode()) {
+        ["btnNewDir", "btnNewWar", "btnOldDir", "btnOldWar", "btnOutDir"].forEach(function (id) {
+          $(id).disabled = true;
+        });
+        toast("当前环境无法弹出系统选择框，请在设置里把对比模式切成「服务器对比」，或直接填写路径", true);
+      }
+      applyPickerMode();
+    }).catch(function () { /* 忽略 */ });
+
+    fetch("api/settings").then(function (r) { return r.json(); }).then(function (res) {
+      if (res && res.ok) { state.settings = res.data; }
+      renderSettingsFileTip();
+      applyPickerMode();
+    }).catch(function () { /* 忽略 */ });
+  }
+
+  init();
+})();

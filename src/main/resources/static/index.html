@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>补丁生成工具</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<script src="js/theme.js"></script>
+<div class="wrap">
+  <div class="expired-bar" id="expiredBar" style="display:none"></div>
+  <header>
+    <div class="header-row">
+      <div class="brand">
+        <div class="logo">Diff Patch</div>
+        <div>
+          <h1>补丁生成工具</h1>
+          <p class="sub">比对新旧两版内容，按原目录结构提取差异文件，生成可直接发布的补丁包</p>
+        </div>
+      </div>
+      <div class="toolbar">
+        <button class="theme-btn" id="btnTheme" type="button" title="切换到深色模式" aria-label="切换深色 / 浅色模式">
+          <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a6.8 6.8 0 0 0 9.8 9.8z"></path>
+          </svg>
+          <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4.2"></circle>
+            <path d="M12 2.4v2.2M12 19.4v2.2M2.4 12h2.2M19.4 12h2.2M5.2 5.2l1.6 1.6M17.2 17.2l1.6 1.6M18.8 5.2l-1.6 1.6M6.8 17.2l-1.6 1.6"></path>
+          </svg>
+        </button>
+        <button class="settings-btn" id="btnSettings" title="设置">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+          设置
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div class="card">
+    <h2>1. 选择要比对的两个版本</h2>
+    <p class="hint">支持文件夹（已部署的目录 / 解压后的工程），也支持 war、zip、jar 包（会自动解压后比对内部结构）；<b>新旧两个版本必须是同一种格式</b>，不支持文件夹和 war 包混比</p>
+    <p class="hint" id="pickerModeHint"></p>
+
+    <!-- 浏览器上传模式用的隐藏输入 -->
+    <input type="file" id="pickFolder" webkitdirectory directory multiple style="display:none">
+    <input type="file" id="pickArchive" accept=".war,.zip,.jar" style="display:none">
+
+    <div class="row">
+      <div class="label"><span class="tag">新版本</span>新版来源 <span class="req">*</span></div>
+      <div class="path-line">
+        <input type="text" id="newPath" placeholder="例如 D:\release\new\app.war 或 D:\release\new\webapp">
+        <button class="ghost-blue" id="btnNewDir">选择文件夹</button>
+        <button class="ghost-blue" id="btnNewWar">选择 war 包</button>
+      </div>
+    </div>
+
+    <div class="row">
+      <div class="label"><span class="tag old">旧版本</span>旧版来源 <span class="req">*</span></div>
+      <div class="path-line">
+        <input type="text" id="oldPath" placeholder="例如 D:\deploy\current\webapp 或 D:\release\old\app.war">
+        <button class="ghost-blue" id="btnOldDir">选择文件夹</button>
+        <button class="ghost-blue" id="btnOldWar">选择 war 包</button>
+      </div>
+    </div>
+
+    <div class="row">
+      <div class="label"><span class="tag out">输出</span>补丁输出目录 <span class="req">*</span></div>
+      <div class="path-line">
+        <input type="text" id="outputDir" placeholder="留空默认与新版本同目录，例如 D:\release\patches">
+        <button class="ghost-blue" id="btnOutDir">选择目录</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>2. 生成补丁</h2>
+    <p class="hint">补丁目录内只包含新增和修改的文件，目录结构与来源保持一致；删除的文件只列清单，不会从旧版本里删除</p>
+    <div class="opts">
+      <span class="label" style="margin:0">补丁名称</span>
+      <input type="text" id="patchName" placeholder="留空即 patch（默认取旧版本名称）">
+      <span class="hint" style="margin:0">输出为 <code>&lt;名称&gt;-时间戳</code> 的目录 + 同名 zip</span>
+    </div>
+    <button class="primary" id="btnGenerate">生成补丁文件</button>
+    <div class="err-box" id="errBox"></div>
+    <div class="detail-line" id="detailLine">
+      <button class="ghost-blue" id="btnDiffDetail">差异详情</button>
+      <span class="detail-tip">仅统计展示每种类型的文件数量，不会生成补丁</span>
+    </div>
+  </div>
+
+  <div class="card progress-card" id="progressCard">
+    <div class="p-head">
+      <span class="p-phase" id="pPhase">准备中…</span>
+      <span class="p-pct" id="pPct">0%</span>
+    </div>
+    <div class="bar" id="pBar"><i></i></div>
+    <p class="p-msg" id="pMsg">正在初始化</p>
+  </div>
+
+  <div class="card result-card" id="resultCard">
+    <h2>生成结果</h2>
+    <p class="hint" id="resultSub"></p>
+    <div class="stats">
+      <div class="stat add"><div class="k">新增文件</div><div class="v" id="sAdded">0</div></div>
+      <div class="stat mod"><div class="k">修改文件</div><div class="v" id="sModified">0</div></div>
+      <div class="stat del"><div class="k">删除文件</div><div class="v" id="sDeleted">0</div></div>
+      <div class="stat"><div class="k">未变化</div><div class="v" id="sUnchanged">0</div></div>
+      <div class="stat bytes"><div class="k">补丁包大小</div><div class="v" id="sSize">-</div></div>
+    </div>
+
+    <div class="pathbox">
+      <div class="k">补丁目录</div>
+      <div class="v" id="rPatchDir">-</div>
+    </div>
+    <div class="pathbox">
+      <div class="k">补丁压缩包（可直接保存发布）</div>
+      <div class="v" id="rZip">-</div>
+    </div>
+
+    <div class="actions">
+      <a class="btn" id="btnDownload" href="#">下载 zip</a>
+      <button id="btnOpenDir">打开补丁目录</button>
+      <button id="btnOpenOut">打开输出目录</button>
+    </div>
+
+    <div class="tabs">
+      <button class="tab active" data-tab="changed">新增 / 修改 <span id="tabCountChanged">(0)</span></button>
+      <button class="tab" data-tab="deleted">已删除 <span id="tabCountDeleted">(0)</span></button>
+    </div>
+    <div class="filter-line">
+      <input type="text" id="filter" placeholder="按路径过滤，例如 classes 或 .jar">
+      <button class="mini" id="btnExpandAll">展开全部</button>
+      <button class="mini" id="btnCollapseAll">收起全部</button>
+    </div>
+    <div class="filelist" id="filelist"><div class="empty">暂无数据</div></div>
+
+    <p class="note">
+      <strong>怎么发布：</strong>把补丁目录里的内容，按原结构覆盖到旧版本的部署目录（或解压后覆盖进 war 包再重新打包）即可。<br>
+      <strong>提示：</strong>对比的是 war 包时，程序比对的是解压后的内部结构，所以补丁里的路径形如 <code>WEB-INF/classes/…</code>、<code>WEB-INF/lib/…</code>。
+    </p>
+  </div>
+
+  <div class="footer-note">
+    <strong>Diff Patch</strong> 由郏高阳开发，源码开放，免费用于非商业用途；商业使用需获得作者授权（详见 LICENSE）。生成的补丁包请先在测试环境验证，作者不承担任何责任。严禁将本工具用于任何违法行为。
+  </div>
+</div>
+
+<div class="modal" id="settingsModal">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3>设置</h3>
+      <button class="modal-close" id="btnCloseSettings" title="关闭">×</button>
+    </div>
+    <div class="field-label">对比模式</div>
+    <div class="radio-group" id="pickerModeGroup">
+      <label class="radio-item">
+        <input type="radio" name="pickerMode" value="local">
+        <span class="radio-text">
+          <span class="radio-title">本机对比</span>
+          <span class="radio-desc">在本机弹系统对话框直接选文件夹或 war 包，不上传文件；工具跑在自己电脑上时最快（默认）</span>
+        </span>
+      </label>
+      <label class="radio-item">
+        <input type="radio" name="pickerMode" value="browser">
+        <span class="radio-text">
+          <span class="radio-title">服务器对比</span>
+          <span class="radio-desc">在浏览器里选文件夹或 war 包，上传到服务器再比对；部署在远端 / 没有桌面的服务器上时用这个</span>
+        </span>
+      </label>
+    </div>
+    <div class="field-tip" id="pickerModeTip"></div>
+
+    <label class="switch-line">
+      <input type="checkbox" id="ignoreEol">
+      <span>忽略行分隔符差异（CRLF / LF 视为相同）</span>
+    </label>
+    <div class="field-tip" id="eolTip">application.yml 默认：开启；开启后只是换了行尾的文本文件不算修改、不会进补丁</div>
+
+    <label class="switch-line">
+      <input type="checkbox" id="manifestOn">
+      <span>在补丁目录里生成 patch-manifest.txt 清单</span>
+    </label>
+    <div class="field-tip" id="manifestTip">application.yml 默认：开启；清单里会列出新增 / 修改 / 删除的文件</div>
+
+    <label class="switch-line">
+      <input type="checkbox" id="ignoreClassNoise">
+      <span>忽略 .class 的编译差异（调试信息 / @Generated / 常量池顺序）</span>
+    </label>
+    <div class="field-tip" id="classNoiseTip">application.yml 默认：关闭；开启后重新编译但字节码、常量、RUNTIME 注解都一致的 .class 不算修改</div>
+
+    <div class="field-label" style="margin-top:16px">视为文本的文件后缀</div>
+    <textarea id="textExt" class="settings-input" rows="3" placeholder="留空=使用 application.yml 里的默认列表"></textarea>
+    <div class="field-tip" id="textExtTip"></div>
+    <div class="field-line" style="margin-top:8px">
+      <button class="mini" id="btnResetExt" type="button">恢复默认（application.yml）</button>
+    </div>
+
+    <div class="err-box" id="settingsErr"></div>
+    <div class="modal-actions">
+      <button id="btnCancelSettings">取消</button>
+      <button class="save-btn" id="btnSaveSettings">保存</button>
+    </div>
+    <p class="settings-file-tip" id="settingsFileTip"></p>
+  </div>
+</div>
+
+<div class="modal" id="summaryModal">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h3>差异详情</h3>
+      <button class="modal-close" id="btnCloseSummary" title="关闭">×</button>
+    </div>
+    <p class="hint" id="summarySub" style="margin-bottom:0"></p>
+    <div class="stats" id="summaryStats"></div>
+    <p class="modal-note" style="margin-top:4px">当前差异文件数超过「最大补丁文件数量」上限，本次未生成补丁。建议直接升级版本，或联系项目作者郏高阳。</p>
+    <div class="modal-actions">
+      <button id="btnCloseSummary2">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script src="js/app.js"></script>
+</body>
+</html>

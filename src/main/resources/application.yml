@@ -1,0 +1,70 @@
+server:
+  port: 8080
+  servlet:
+    context-path: /diff-patch
+    encoding:
+      charset: UTF-8
+      enabled: true
+      force: true
+  tomcat:
+    # 请求体超过上限时不要提前断开，交给 multipart 解析器报错
+    max-swallow-size: -1
+
+spring:
+  application:
+    name: diff-patch
+  profiles:
+    active: dev
+  jackson:
+    date-format: yyyy-MM-dd HH:mm:ss
+    time-zone: GMT+8
+    default-property-inclusion: non_null
+  servlet:
+    multipart:
+      enabled: true
+      # 浏览器上传模式要传整包 war（100MB+）或整个部署目录，这里放宽上限
+      max-file-size: 4096MB
+      max-request-size: 8192MB
+      file-size-threshold: 0
+
+logging:
+  level:
+    root: info
+    net.transino.diffpatch: debug
+  pattern:
+    console: "%d{yyyy-MM-dd HH:mm:ss.SSS} [%thread] %-5level %logger{36} - %msg%n"
+
+diff-patch:
+  # 是否允许服务端弹出系统文件/文件夹选择框（部署在无界面的服务器上时设为 false，改为手填路径）
+  picker-enabled: true
+  # 对比模式（页面「设置」里的第一项，运行中也能改）：
+  #   local   = 本机对比：在本机弹系统对话框直接选路径，不上传文件（工具就跑在发布人员电脑上时用这个，默认）
+  #   browser = 服务器对比：在浏览器里选文件夹 / war 包，上传到服务器再比对（部署在没有桌面环境的服务器上用这个）
+  picker-mode: local
+  # 服务器对比模式下上传文件的存放目录，留空 = jar 包所在目录下的 uploads
+  upload-dir: ""
+  # 是否在补丁目录内输出 patch-manifest.txt 清单
+  manifest-enabled: true
+  # 页面展示的差异明细上限（超出只统计不展示）
+  max-detail-size: 5000
+  # 最大补丁文件数量：只在这里配置（页面「设置」里不提供修改入口，改了重启即生效）
+  # 新增 + 修改的文件数超过该值时不生成补丁，页面会给出「差异详情」统计
+  default-max-patch-files: 300
+  # 本版本有效期（含当天），格式 yyyy-MM-dd；启动时和每次选路径 / 上传 / 生成补丁前都会检查，
+  # 超期统一提示「该版本已经过期，请使用新版本」。留空表示不限制
+  expire-date: "2027-12-31"
+  # 比对文本文件时忽略行分隔符差异（CRLF / LF / CR 视为相同），避免只是换了行尾的文件被算成修改
+  ignore-line-endings: true
+  # 忽略 .class 的编译噪音：调试信息（行号/局部变量偏移）、@lombok.Generated、常量池顺序这类不影响运行的区别不算修改；
+  # 字节码指令、字符串等常量内容、RUNTIME 注解、参数名只要有变化，依旧算修改。默认关闭（class 严格逐字节比）
+  ignore-class-compile-noise: false
+  # 视为文本的后缀（比对时忽略 CRLF / LF 差异）。这里就是页面的默认列表，页面上改过之后以页面为准
+  text-extensions: [html, htm, xhtml, shtml, css, less, scss, js, jsx, ts, tsx, vue, json, map,
+                    jsp, jspx, jspf, tag, xml, xsd, dtd, tld, properties, setting, settings,
+                    prop, props, preset, env, yml, yaml, txt, md, sql, tpl, tmpl, ftl, vm, java,
+                    groovy, csv, ini, conf, cfg, bat, cmd, sh, bash, php, asp, aspx, cshtml,
+                    svg, log, inc, dwt]
+  # 比对时忽略的路径，Ant 风格通配，留空表示不忽略
+  excludes:
+    - "**/*.iml"
+    - "**/.idea/**"

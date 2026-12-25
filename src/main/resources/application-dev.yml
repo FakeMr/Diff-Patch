@@ -1,0 +1,4 @@
+logging:
+  level:
+    root: info
+    net.transino.diffpatch: info
