@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>补丁生成工具</title>
 <link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/compare.css">
 </head>
 <body>
 <script src="js/theme.js"></script>
@@ -232,6 +233,36 @@
   <div class="diff-pop-body" id="diffPopBody"></div>
 </div>
 
+<!-- 单个文本文件的左右对照（点差异树里的「详情」按钮打开） -->
+<div class="modal" id="textDiffModal">
+  <div class="modal-card cmp-card">
+    <div class="cmp-head">
+      <div class="cmp-head-main">
+        <span class="badge MODIFIED" id="cmpBadge">修改</span>
+        <h3 id="cmpTitle">文件</h3>
+        <span class="cmp-path" id="cmpPath"></span>
+      </div>
+      <button class="modal-close" id="btnCloseTextDiff" title="关闭">×</button>
+    </div>
+    <div class="cmp-toolbar">
+      <span class="cmp-stat" id="cmpStat"></span>
+      <span class="cmp-spacer"></span>
+      <label class="cmp-switch"><input type="checkbox" id="cmpOnlyChanges">仅显示差异（上下 3 行）</label>
+      <button class="mini" id="cmpPrev" type="button">上一个差异</button>
+      <button class="mini" id="cmpNext" type="button">下一个差异</button>
+    </div>
+    <div class="cmp-colhead">
+      <span class="cmp-col-title">旧版本<span class="cmp-meta" id="cmpOldMeta"></span></span>
+      <span class="cmp-col-title">新版本<span class="cmp-meta" id="cmpNewMeta"></span></span>
+    </div>
+    <div class="cmp-body" id="cmpBody">
+      <div class="cmp-loading" id="cmpLoading">正在读取两个版本的文件内容…</div>
+    </div>
+    <div class="cmp-tip" id="cmpTip">差异行已标出色块：删除（红）、新增（绿）、修改（黄底 + 行内标红的旧内容 / 标绿的新内容）</div>
+  </div>
+</div>
+
 <script src="js/app.js"></script>
+<script src="js/compare.js"></script>
 </body>
 </html>

@@ -1,0 +1,328 @@
+/* ---------- 单个文本文件的左右对照弹框（点差异树里的「详情」打开） ---------- */
+
+#textDiffModal .cmp-card {
+  width: 92vw;
+  max-width: 1400px;
+  max-height: 90vh;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 14px;
+}
+
+.cmp-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.cmp-head-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.cmp-head-main h3 {
+  margin: 0;
+  font-size: 16px;
+  font-family: Consolas, monospace;
+}
+
+.cmp-path {
+  font-size: 12px;
+  color: var(--muted);
+  font-family: Consolas, monospace;
+  word-break: break-all;
+}
+
+.cmp-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 20px;
+  border-bottom: 1px solid var(--line);
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.cmp-stat {
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.cmp-spacer {
+  flex: 1;
+}
+
+.cmp-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.cmp-switch input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--blue);
+  cursor: pointer;
+}
+
+.cmp-colhead {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-bottom: 1px solid var(--line);
+  background: #f7f9fe;
+}
+
+.cmp-col-title {
+  padding: 8px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #23408b;
+}
+
+.cmp-col-title:last-child {
+  border-left: 1px solid var(--line);
+}
+
+.cmp-meta {
+  margin-left: 8px;
+  font-weight: 400;
+  color: var(--muted);
+  font-family: Consolas, monospace;
+}
+
+.cmp-body {
+  flex: 1;
+  min-height: 220px;
+  overflow: auto;
+  background: var(--card);
+}
+
+.cmp-loading {
+  padding: 40px 20px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.cmp-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border-bottom: 1px solid #f4f6fa;
+}
+
+.cmp-cell {
+  display: flex;
+  align-items: flex-start;
+  font-family: Consolas, monospace;
+  font-size: 12.5px;
+  line-height: 1.6;
+  min-width: 0;
+}
+
+.cmp-cell.new {
+  border-left: 1px solid var(--line);
+}
+
+.cmp-cell .no {
+  flex: none;
+  width: 46px;
+  padding-right: 6px;
+  text-align: right;
+  color: var(--muted);
+  user-select: none;
+  border-right: 1px solid #f0f2f8;
+}
+
+.cmp-cell .code {
+  flex: 1;
+  min-width: 0;
+  padding: 0 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text);
+}
+
+.cmp-cell.empty .code {
+  background: #fafbfd;
+  min-height: 100%;
+}
+
+.cmp-row.del .cmp-cell.old {
+  background: #fdecec;
+}
+
+.cmp-row.del .cmp-cell.old .no {
+  color: #b34444;
+}
+
+.cmp-row.add .cmp-cell.new {
+  background: #e9f8f0;
+}
+
+.cmp-row.add .cmp-cell.new .no {
+  color: #1a7f4b;
+}
+
+.cmp-row.mod .cmp-cell.old,
+.cmp-row.mod .cmp-cell.new {
+  background: #fff8e1;
+}
+
+.cmp-row.mod .cmp-cell .no {
+  color: #9a7512;
+}
+
+mark.del-char {
+  background: #f9bdbd;
+  color: #8f1f1f;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
+mark.add-char {
+  background: #adecc4;
+  color: #0a6135;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
+.cmp-row.current {
+  position: relative;
+  z-index: 1;
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}
+
+.cmp-gap {
+  padding: 4px 12px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--muted);
+  background: #f7f9fe;
+  border-bottom: 1px dashed var(--line);
+}
+
+.cmp-tip {
+  padding: 8px 20px 12px;
+  font-size: 12px;
+  color: var(--muted);
+  border-top: 1px solid var(--line);
+  line-height: 1.6;
+}
+
+/* ---------- 深色模式 ---------- */
+body.dark .cmp-colhead {
+  background: #18202f;
+}
+
+body.dark .cmp-col-title {
+  color: #a8c3ff;
+}
+
+body.dark .cmp-row {
+  border-bottom-color: #1e2739;
+}
+
+body.dark .cmp-cell .no {
+  border-right-color: #232d42;
+}
+
+body.dark .cmp-cell.empty .code {
+  background: repeating-linear-gradient(135deg, #141b28, #141b28 6px, #171f2e 6px, #171f2e 12px);
+}
+
+body.dark .cmp-row.del .cmp-cell.old {
+  background: #33191b;
+}
+
+body.dark .cmp-row.del .cmp-cell.old .no {
+  color: #f58080;
+}
+
+body.dark .cmp-row.add .cmp-cell.new {
+  background: #16331f;
+}
+
+body.dark .cmp-row.add .cmp-cell.new .no {
+  color: #4fd08a;
+}
+
+body.dark .cmp-row.mod .cmp-cell.old,
+body.dark .cmp-row.mod .cmp-cell.new {
+  background: #2a2313;
+}
+
+body.dark .cmp-row.mod .cmp-cell .no {
+  color: #f0b45e;
+}
+
+body.dark mark.del-char {
+  background: #5c2226;
+  color: #ffb4b4;
+}
+
+body.dark mark.add-char {
+  background: #1d4a2c;
+  color: #a8f0c0;
+}
+
+body.dark .cmp-gap {
+  background: #18202f;
+}
+
+/* 差异树里「修改」行上的详情按钮：贴着右侧的文件大小，比普通 .mini 更小一号 */
+.tree-file .detail-btn {
+  margin-left: auto;
+  height: 22px;
+  padding: 0 9px;
+  font-size: 11.5px;
+  border-radius: 6px;
+  border-color: #d8e4fb;
+  color: #2f6fed;
+  background: #f5f9ff;
+}
+
+.tree-file .detail-btn:hover {
+  border-color: #b6cdfa;
+  background: #eaf2ff;
+  color: #1b53c0;
+}
+
+.tree-file .detail-btn + .num {
+  margin-left: 0;
+}
+
+body.dark .tree-file .detail-btn {
+  background: #1b2438;
+  border-color: #334257;
+  color: #9dbcff;
+}
+
+body.dark .tree-file .detail-btn:hover {
+  background: #223050;
+  border-color: #3f5580;
+  color: #c3d7ff;
+}
+
+@media (max-width: 900px) {
+  #textDiffModal .cmp-card {
+    width: 96vw;
+    max-height: 94vh;
+  }
+
+  .cmp-cell .no {
+    width: 42px;
+  }
+}

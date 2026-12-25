@@ -68,6 +68,7 @@ public class PatchTaskService {
         task.setPhase("PENDING");
         task.setMessage("已提交，准备开始");
         task.setCreatedAt(LocalDateTime.now().format(TIME_FORMAT));
+        task.setRequest(request);
         tasks.put(id, task);
 
         executor.submit(() -> run(task, request));

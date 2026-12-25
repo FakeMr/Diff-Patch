@@ -208,7 +208,31 @@ java -jar target\diff-patch.jar          # 启动，浏览器打开 http://local
 
 ![深色模式下的差异详情](docs/file-diff-pop-dark.png)
 
-### class 编译差异（`ignore-class-compile-noise`）
+### 文本修改的左右对照（「详情」按钮）
+
+「修改」的**文本文件**（后缀在设置里的「视为文本的后缀」列表内）会在差异树那一行多出一个「详情」按钮，
+点开后**弹出一个大框**（不是新标签页）：左边旧版本、右边新版本，各自带行号，差异一眼可见：
+
+- 删除行：旧侧红底；新增行：新侧绿底；修改行：两侧黄底，行内再把变动的片段单独标出来（旧内容标红、新内容标绿）；
+- 顶部给出逐行统计（新增 / 删除 / 修改多少行）和两边的行数与体积；
+- 「仅显示差异（上下 3 行）」开关：大文件（> 2000 行）默认打开，只留差异附近的内容，中间相同部分折叠成一条「省略 N 行」；
+- 「上一个差异 / 下一个差异」按钮（也可按 `n` / `p`）跳转到下一处改动，当前行高亮；
+- 按 `×` 或 Esc 关闭，点弹框外的空白不会误关（和设置弹框一致）。
+
+![文本文件左右对照](docs/text-diff-light.png)
+
+深色模式：
+
+![深色模式下的左右对照](docs/text-diff-dark.png)
+
+实现上有两个取舍：
+
+- **比对阶段不碰这些文件**，只在点击「详情」时才去要这一个文件的正文 —— 生成补丁的速度和内存不受影响；
+- 任务结束会清理解压出来的临时目录，所以「详情」是回到**原始来源**随机读单个文件（war / zip 用 `ZipFile` 直接取条目，不整体解压），
+  不会在磁盘上多留一份副本。来源文件被移走（或服务器模式上传目录超过 24 小时被清理）时会明确提示读不到。
+- 单侧超过 2 MB 或 30000 行不做可视化对照；差异块大到 LCS 算不动时，退化成「整块替换」展示（红=旧、绿=新）并在底部说明。
+
+
 
 `@lombok.Generated`、行号表这类东西会随编译环境变化，重新编译后字节不同但运行行为一模一样。
 打开这个开关后，`.class` 会先按结构规范化再比一次，只有「不影响运行」的差异就按**未变化**处理、不进补丁：
@@ -284,6 +308,7 @@ diff-patch:
 | GET | `/api/patch/tasks/{id}` | 任务进度 / 结果（`state`=PENDING/RUNNING/SUCCESS/FAILED、`phase`、`result`；`result` 里有 `addedCount` / `modifiedCount` / `upgradedCount` / `deletedCount` / `unchangedCount` 与 `changes`，每条 `change` 的 `type` 为 `ADDED` / `MODIFIED` / `UPGRADED` / `DELETED`，并带 `size` / `oldSize` / `newSize` / `hash` / `oldHash` / `newHash` / `oldPath`） |
 | GET | `/api/patch/tasks/{id}/download` | 下载补丁 zip |
 | POST | `/api/patch/tasks/{id}/open` | 在资源管理器中打开补丁目录（`target`: `patchDir` / `zip`） |
+| GET | `/api/patch/tasks/{id}/text-diff?path=…` | **单个文本修改文件的左右对照数据**（点差异树里的「详情」时才调用）。`path` 必须在这条任务的 `changes` 里且 `type=MODIFIED`；返回 `viewable`（是否可对照）、`message`（不可对照的原因）、`oldSize` / `newSize`、`oldLineCount` / `newLineCount`、`rows`（每行 `type`=`same`/`del`/`add`/`mod`、`oldNo` / `newNo`、`oldText` / `newText`、`oldHunk` / `newHunk` 为行内变动区间）、`stats`（`added` / `removed` / `modified`）、`coarse` |
 | GET | `/api/settings` | 读取设置（当前值 + 各项的配置默认值：`ignoreLineEndings` / `defaultIgnoreLineEndings` / `manifestEnabled` / `defaultManifestEnabled` / `ignoreClassCompileNoise` / `defaultIgnoreClassCompileNoise` / `pickerMode` / `defaultPickerMode` / `textExtensions` / `defaultTextExtensions`；另有只读的 `maxPatchFiles` 便于页面展示「当前上限」，改不了） |
 | POST | `/api/settings` | 保存设置，body: `{ignoreLineEndings: bool, manifestEnabled: bool, ignoreClassCompileNoise: bool, pickerMode: "local"\|"browser", textExtensions: ["html","css"]}`；`textExtensions` 传空数组 = 恢复配置默认列表；带了 `maxPatchFiles` 也会被忽略（只认 yml） |
 | POST | `/api/source/upload` | **仅服务器对比（`browser`）模式可用**。multipart：`kind`=`folder`/`archive`、`relativePaths[]`（与文件一一对应的相对路径）、`files[]`，返回 `{path, kind, fileCount, bytes, isDirectory}`，其中 `path` 直接填进新版 / 旧版来源 |
@@ -305,23 +330,29 @@ src/main/java/net/transino/diffpatch
 │   ├── DesktopService.java            系统文件夹 / 文件选择框、打开资源管理器
 │   ├── UploadStorageService.java      browser 模式：上传落盘、还原目录结构、启动清理 24h 前的临时目录
 │   ├── ClassFileNoiseComparator.java  .class 编译噪音比对（ASM 规范化）
+│   ├── SourceFileReader.java         按需读单个文件：文件夹直接读、war / zip / jar 用 ZipFile 随机取条目
+│   ├── TextDiffService.java          文本左右对照：行级 LCS + 修改行配对 + 行内变动区间
 │   └── source/
 │       ├── SourceResolver.java        来源解析入口
 │       ├── SourceExtractor.java       扩展点：新增格式实现该接口即可
 │       ├── FolderSourceExtractor.java 文件夹来源
 │       └── ZipArchiveSourceExtractor.java  war / zip / jar 来源
-└── web/ 页面接口（PatchController、PathPickerController、SettingsController、SourceUploadController、ApiResponse）
+└── web/ 页面接口（PatchController、PathPickerController、SettingsController、SourceUploadController、TextDiffController、ApiResponse）
 
 src/main/resources
 ├── application.yml                    全部默认值与人话配置
-├── static/index.html                  页面骨架（只留结构，不含样式和逻辑，约 200 行）
-├── static/css/app.css                 全部样式（含深色模式覆盖，约 360 行）
+├── static/index.html                  页面骨架（只留结构，不含样式和逻辑，约 230 行）
+├── static/css
+│   ├── app.css                        主页面 + 设置 / 差异详情弹框、深色模式覆盖（约 360 行）
+│   └── compare.css                    文本左右对照弹框（含差异树「详情」按钮）
 └── static/js
     ├── theme.js                       深色 / 浅色主题初始化（在 <body> 里同步执行，避免先白后黑闪一下）
-    └── app.js                         页面全部逻辑：选路径、上传、轮询进度、树形明细、设置弹框、主题切换
+    ├── app.js                         页面全部逻辑：选路径、上传、轮询进度、树形明细、设置弹框、主题切换
+    └── compare.js                     点「详情」时的左右对照弹框：按需取数、渲染两列行、仅显示差异、跳转差异
 ```
 
-页面是纯静态资源，改样式只动 `css/app.css`，改逻辑只动 `js/app.js`，`index.html` 里只有 `<link>` 和两个 `<script>` 引用，jar 里也按 `static/css`、`static/js` 目录打包。
+页面是纯静态资源，改主页面样式跟 `css/app.css`、改对照弹框样式跟 `css/compare.css`，改逻辑跟 `js/app.js`、`js/compare.js`，
+`index.html` 里只有两个 `<link>` 和三个 `<script>` 引用，jar 里也按 `static/css`、`static/js` 目录打包。
 
 **扩展新格式**：实现 `SourceExtractor`（`supports` + `extract` + `typeName`）并注册成 Spring Bean，
 `SourceResolver` 会自动识别；页面上的「选择 war 包」按钮可通过 `ext` 参数改成其它后缀，无需改后端逻辑。

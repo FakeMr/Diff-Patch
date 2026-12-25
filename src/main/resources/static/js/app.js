@@ -367,6 +367,15 @@
     return root;
   }
 
+  /** 后缀在「视为文本」列表里才给「详情」（jar / class / 图片等二进制不显示） */
+  function isTextPath(name) {
+    var dot = name.lastIndexOf(".");
+    if (dot <= 0) { return false; }
+    var ext = name.substring(dot + 1).toLowerCase();
+    var texts = (state.settings && state.settings.textExtensions) || [];
+    return texts.indexOf(ext) >= 0;
+  }
+
   function renderTreeNode(node, depth) {
     var indent = ' style="padding-left:' + (depth * 16 + 12) + 'px"';
     var html = "";
@@ -384,9 +393,12 @@
       var size = type === "DELETED" ? humanSize(change.oldSize) : humanSize(change.newSize);
       var oldTag = (type === "UPGRADED" && change.oldPath)
         ? '<span class="old-jar">原 ' + escapeHtml(change.oldPath.split("/").pop()) + "</span>" : "";
+      var detailBtn = (type === "MODIFIED" && isTextPath(item.name))
+        ? '<button class="mini detail-btn" type="button" data-i="' + item.index
+          + '" title="左右对照查看这个文本文件改了哪些行">详情</button>' : "";
       html += '<div class="tree-file" data-i="' + item.index + '"' + indent + '>'
         + '<span class="badge ' + type + '">' + label + "</span>"
-        + '<span class="name">' + escapeHtml(item.name) + "</span>" + oldTag
+        + '<span class="name">' + escapeHtml(item.name) + "</span>" + oldTag + detailBtn
         + '<span class="num">' + size + "</span></div>";
     });
     return html;
@@ -675,6 +687,15 @@
     // 点击文件行 → 浮出这条差异的详细信息；点击目录行 → 展开 / 收起
     $("filelist").addEventListener("click", function (e) {
       if (!e.target || !e.target.closest) { return; }
+      // 「详情」按钮：打开左右对照弹框，不触发下面那条差异浮层
+      var detailBtn = e.target.closest(".detail-btn");
+      if (detailBtn) {
+        e.stopPropagation();
+        hideDiffPop();
+        var detailIndex = Number(detailBtn.getAttribute("data-i"));
+        if (!isNaN(detailIndex) && window.openTextDiff) { window.openTextDiff(detailIndex); }
+        return;
+      }
       var fileRow = e.target.closest(".tree-file");
       if (fileRow) {
         var index = Number(fileRow.getAttribute("data-i"));
@@ -763,4 +784,10 @@
   }
 
   init();
+
+  // 给 compare.js（单个文本文件的左右对照）用的最小接口
+  window.DP = {
+    getChange: function (index) { return state.popItems[index] || null; },
+    getTaskId: function () { return state.taskId; }
+  };
 })();

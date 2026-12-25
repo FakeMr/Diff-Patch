@@ -72,7 +72,7 @@ public class PatchGenerator {
     }
 
     /** 明确按二进制处理的后缀：这些文件不会做行尾归一化，永远逐字节比 */
-    private static final List<String> BINARY_EXTENSIONS = Collections.unmodifiableList(Arrays.asList(
+    public static final List<String> BINARY_EXTENSIONS = Collections.unmodifiableList(Arrays.asList(
             "class", "jar", "war", "ear", "zip", "rar", "7z", "gz", "tgz", "bz2", "xz", "dat", "bin", "db", "sqlite",
             "so", "dll", "exe", "lib", "pdb", "png", "jpg", "jpeg", "gif", "bmp", "ico", "webp", "psd",
             "pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "rtf",

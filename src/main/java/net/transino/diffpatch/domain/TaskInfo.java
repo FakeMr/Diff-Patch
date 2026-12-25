@@ -31,6 +31,9 @@ public class TaskInfo {
 
     private PatchResult result;
 
+    /** 本次任务的请求参数，页面点「详情」查看单个文本文件的差异时用它回到原始来源读取 */
+    private PatchRequest request;
+
     /** 差异统计，仅在超过最大补丁文件数量时返回，供页面「差异详情」展示 */
     private DiffSummary summary;
 
