@@ -27,3 +27,6 @@ Thumbs.db
 # 本地配置（不入库）
 /config/
 application-local.yml
+
+# 本地演示数据与补丁输出（由 tools/build-demo.ps1 一键生成，不入库）
+/demo-data/

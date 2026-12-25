@@ -65,9 +65,9 @@ class UploadStorageServiceTest {
         // .. 段被丢弃，文件落在 root/conf/app.yml
         assertThat(root.resolve("conf/app.yml")).exists();
 
-        Path archive = service.storeArchive("../../newcirs.war",
-                new MockMultipartFile("files", "newcirs.war", null, "w".getBytes()));
-        assertThat(archive.getFileName().toString()).isEqualTo("newcirs.war");
+        Path archive = service.storeArchive("../../demo-app-v2.war",
+                new MockMultipartFile("files", "demo-app-v2.war", null, "w".getBytes()));
+        assertThat(archive.getFileName().toString()).isEqualTo("demo-app-v2.war");
         assertThat(archive.startsWith(tempDir)).isTrue();
     }
 }

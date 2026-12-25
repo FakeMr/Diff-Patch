@@ -10,11 +10,13 @@
     --green: #0f9d58;
     --red: #dc2626;
     --shadow: 0 10px 30px rgba(23, 43, 77, .08);
+    /* 全站统一字体：微软雅黑（含路径、代码对照等原本用等宽字体的地方） */
+    --font: "Microsoft YaHei", "微软雅黑", "MSYH", "PingFang SC", "Segoe UI", sans-serif;
   }
   * { box-sizing: border-box; }
   html, body { margin: 0; padding: 0; }
   body {
-    font-family: "Segoe UI", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+    font-family: var(--font);
     background: linear-gradient(180deg, #eef3ff 0%, var(--bg) 320px, var(--bg) 100%);
     color: var(--text);
     min-height: 100vh;
@@ -76,7 +78,7 @@
   input[type="text"] {
     flex: 1 1 380px; min-width: 240px; height: 42px;
     border: 1px solid var(--line); border-radius: 10px; padding: 0 12px;
-    font-size: 13.5px; font-family: Consolas, "Courier New", monospace;
+    font-size: 13.5px; font-family: var(--font);
     color: var(--text); background: #fbfcff; outline: none;
     transition: border-color .15s, box-shadow .15s;
   }
@@ -141,7 +143,7 @@
   }
   .pathbox .k { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
   .pathbox .v {
-    font-family: Consolas, monospace; font-size: 12.5px; color: #23408b;
+    font-family: var(--font); font-size: 12.5px; color: #23408b;
     word-break: break-all; line-height: 1.6;
   }
   .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; }
@@ -182,7 +184,7 @@
   .tree-dir .arrow { display: inline-block; width: 12px; color: var(--muted); transition: transform .15s; }
   .tree-dir.collapsed .arrow { transform: rotate(-90deg); }
   .tree-dir .cnt { font-weight: 400; font-size: 11.5px; color: var(--muted); background: #f0f3fa; padding: 1px 6px; border-radius: 6px; }
-  .tree-file { font-family: Consolas, monospace; cursor: pointer; }
+  .tree-file { font-family: var(--font); cursor: pointer; }
   .tree-file:hover, .tree-file.active { background: #f2f7ff; }
   .tree-file .name { word-break: break-all; }
   .tree-file .old-jar { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
@@ -193,7 +195,7 @@
     position: sticky; top: 0; background: #f7f9fe; text-align: left; font-weight: 600;
     color: var(--muted); padding: 9px 12px; border-bottom: 1px solid var(--line); z-index: 1;
   }
-  tbody td { padding: 8px 12px; border-bottom: 1px solid #f1f3f9; font-family: Consolas, monospace; }
+  tbody td { padding: 8px 12px; border-bottom: 1px solid #f1f3f9; font-family: var(--font); }
   tbody tr:last-child td { border-bottom: 0; }
   td.path { word-break: break-all; }
   td.num { text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
@@ -259,7 +261,7 @@
   }
   textarea.settings-input {
     height: auto; padding: 9px 12px; line-height: 1.65; resize: vertical;
-    font-family: Consolas, monospace; font-size: 12.5px;
+    font-family: var(--font); font-size: 12.5px;
   }
   .settings-input:focus { border-color: var(--blue); box-shadow: 0 0 0 3px rgba(47, 111, 237, .12); background: #fff; }
   .radio-group { display: flex; flex-direction: column; gap: 8px; }
@@ -304,7 +306,7 @@
     margin: 14px 0 0; font-size: 12px; color: var(--muted); line-height: 1.65; word-break: break-all;
   }
   .settings-file-tip code {
-    font-family: Consolas, monospace; background: #f1f4fa; padding: 1px 6px; border-radius: 5px; color: #33518f;
+    font-family: var(--font); background: #f1f4fa; padding: 1px 6px; border-radius: 5px; color: #33518f;
   }
 
   /* ---------- 深色模式（右上角太阳 / 月亮切换，选择记在浏览器本地，下次打开沿用） ---------- */
@@ -390,12 +392,12 @@
   }
   .diff-pop-close:hover { background: #f0f3fa; color: var(--text); }
   .diff-pop-head { display: flex; align-items: center; gap: 8px; padding-right: 24px; margin-bottom: 8px; }
-  .diff-pop-title { font-family: Consolas, monospace; font-size: 13px; font-weight: 600; word-break: break-all; }
+  .diff-pop-title { font-family: var(--font); font-size: 13px; font-weight: 600; word-break: break-all; }
   .diff-pop-body { display: block; }
   .diff-row { display: flex; gap: 10px; padding: 3px 0; font-size: 12.5px; line-height: 1.6; }
   .diff-row .k { flex: none; width: 86px; color: var(--muted); }
   .diff-row .v { flex: 1; word-break: break-all; }
-  .diff-row .v.mono { font-family: Consolas, monospace; font-size: 11.5px; color: #3b4a6b; }
+  .diff-row .v.mono { font-family: var(--font); font-size: 11.5px; color: #3b4a6b; }
   .diff-note { margin: 8px 0 0; font-size: 12px; color: var(--muted); line-height: 1.65; }
   body.dark .diff-pop { background: var(--card); }
   body.dark .diff-pop-close:hover { background: #232d42; color: var(--text); }

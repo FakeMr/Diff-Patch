@@ -143,11 +143,11 @@ java -jar target\diff-patch.jar          # 启动，浏览器打开 http://local
 - 「补丁输出目录」按钮会被禁用（浏览器给不了服务器目录）：留空则由服务端把补丁生成在新版本来源所在目录
   （也就是服务器上的 uploads 里），也可以手填一个服务器上的绝对路径。
 - 上传体积上限来自 `spring.servlet.multipart`（默认单文件 4096MB、单请求 8192MB），
-  实测 145MB 的 war 包上传约 3 秒。
+  上传体积上限来自 `spring.servlet.multipart`（默认单文件 4096MB、单请求 8192MB），体积越大耗时越长，按钮上的进度条会实时显示百分比。
 
 > `diff-patch.picker-enabled: false`（系统对话框不可用时）启动后会提示改用手填路径或切到服务器对比。
 
-服务器对比模式的实测结果（上传两个 war 包 → 生成补丁）：
+服务器对比模式下的界面（来源按钮变成「上传文件夹 / 上传 war 包」，其余流程一致）：
 
 ![服务器对比模式](docs/browser-mode.png)
 
@@ -170,7 +170,7 @@ java -jar target\diff-patch.jar          # 启动，浏览器打开 http://local
   本次忽略了多少个会显示在结果行（「仅行分隔符不同已忽略：N 个」）和 `patch-manifest.txt` 里；这些文件按「未变化」统计。
   不想要这个行为就把 `diff-patch.ignore-line-endings` 设为 `false`。
 - 新版本有、旧版本没有 → 新增；两版都有但内容不同 → 修改；旧版本有、新版本没有 → 删除（**只记清单，不进补丁**）。
-- 同一目录下同一个 artifact 的旧 jar 换成新版本 jar（如 `fastjson-1.2.83.jar` → `fastjson-2.0.62.jar`）→ **版本升级**，
+- 同一目录下同一个 artifact 的旧 jar 换成新版本 jar（如 `demo-core-1.0.0.jar` → `demo-core-1.2.0.jar`）→ **版本升级**，
   计入「修改」，补丁里放新 jar，不算新增也不算删除（详见下一节）。
 
 ### jar 包版本升级识别
@@ -185,13 +185,13 @@ java -jar target\diff-patch.jar          # 启动，浏览器打开 http://local
 - `sources` / `javadoc` / `tests` / `test-sources` 分类器不跟主包配对，避免把 `xxx-1.0-sources.jar` 当成 `xxx-1.0.jar` 的升级。
 - artifact 名不同（`bcprov-jdk15on-1.69` vs `bcprov-jdk15to18-1.87`）不配对，仍按新增 + 删除处理。
 
-`cirs.war` → `newcirs.war` 实测：53 组 jar 被识别成版本升级（`fastjson-1.2.83 → 2.0.62`、`guava-20.0 → 32.1.3-jre`、
-`spring-* 4.3.29.RELEASE → 5.3.39`、`lombok-1.18.8 → 1.18.48` 等），
-统计从「新增 68 / 修改 25 / 删除 55」变成「**新增 15 / 修改 78（其中版本升级 53）/ 删除 2**」，补丁文件数仍是 93 个、zip 大小不变。
+用 `tools\build-demo.ps1` 生成的两个演示包（`demo-data\demo-app-v1.war` → `demo-app-v2.war`）实测：`WEB-INF/lib/demo-core-1.0.0.jar`
+换成了 `demo-core-1.2.0.jar`，被识别成 **版本升级**（差异树上是紫色标签，行尾注明「原 demo-core-1.0.0.jar」），
+统计上进「修改 7 个」，同时单列「其中 jar 包版本升级: 1 个」；补丁里只放新 jar，旧 jar 不进补丁。
 `patch-manifest.txt` 里写作：
 
 ```text
-[版本升级] WEB-INF/lib/aspectjweaver-1.9.24.jar  (2189785 bytes)  ← WEB-INF/lib/aspectjweaver-1.8.13.jar (1930381 bytes)
+[版本升级] WEB-INF/lib/demo-core-1.2.0.jar  (959 bytes)  ← WEB-INF/lib/demo-core-1.0.0.jar (957 bytes)
 ```
 
 ### 点单个文件看差异详情
@@ -251,10 +251,9 @@ java -jar target\diff-patch.jar          # 启动，浏览器打开 http://local
 
 > `LocalVariableTable` 的名字不能忽略：没有编译 `-parameters` 的类，Spring 会用局部变量表推断方法参数名（`@RequestParam` / `PathVariable` 绑定、MyBatis 参数名）。
 
-实际效果（`cirs.war` → `newcirs.war`，同一对包）：开关关闭时这 7 个 class 会被算成修改，差异总数从 95 个涨到 102 个，
-超过默认上限 100 被拦下；打开后按「未变化」处理，正常生成补丁。被忽略的 7 个里有
-`DataExportExcelController.class`（只多了 `@lombok.Generated`）、`AacSummaryController.class` 等；
-而 `ReportController.class` 字节码真有 13 行指令差异，依然进补丁。
+实际效果（用 `tools\build-demo.ps1` 生成的演示包实测）：`WEB-INF/classes/com/demo/AppConfig.class` 改了常量值，属于真差异，开关开或关都会进补丁；
+如果只是重新编译带来的行号表、`@lombok.Generated` 这类噪声，打开开关后按「未变化」处理，不占补丁名额，
+结果行里会显示「仅行分隔符不同已忽略」「忽略 class 编译差异」这样的计数（演示包里这类噪声为 0 个，所以显示 0）。
 - 格式校验：新旧两个来源必须是同一种格式（文件夹 / 压缩包），混用会被拒绝并提示「目前仅支持同格式文件」；
   校验在提交任务时就完成（页面即时提示 + 接口返回失败），不会被排进队列后才报错。
 - 被忽略的路径可配置（`diff-patch.excludes`，Ant 通配）。
@@ -281,7 +280,7 @@ diff-patch:
   max-detail-size: 5000     # 页面展示差异明细上限
   settings-file: ""         # 页面「设置」的持久化文件，留空 = ~/diff-patch/settings.json
   # 最大补丁文件数量：只能在这里配（页面设置里没有这一项），超限不生成补丁
-  default-max-patch-files: 100
+  default-max-patch-files: 300
   # 比对文本文件时忽略行分隔符差异（CRLF / LF / CR 视为相同）
   ignore-line-endings: true
   # 忽略 .class 的编译噪音（调试信息 / @lombok.Generated / 常量池顺序），默认关闭
@@ -360,6 +359,22 @@ src/main/resources
 
 **扩展新格式**：实现 `SourceExtractor`（`supports` + `extract` + `typeName`）并注册成 Spring Bean，
 `SourceResolver` 会自动识别；页面上的「选择 war 包」按钮可通过 `ext` 参数改成其它后缀，无需改后端逻辑。
+
+## 本地演示数据（可选）
+
+仓库里不带任何真实业务包。想要一组可复现的新旧两端 war 包，跑一次：
+
+```powershell
+pwsh -File tools\build-demo.ps1
+```
+
+脚本用本机 JDK 现编现打包，在 `demo-data\` 生成纯虚构内容的小包（该目录已在 `.gitignore` 里，不会入库）：
+
+| 包 | 用途 |
+| --- | --- |
+| `demo-app-v1.war` / `demo-app-v2.war` | 常规对比：新增 2、修改 7（其中 jar 版本升级 1）、删除 1、未变化 3 |
+| `demo-bulk-v1.war` / `demo-bulk-v2.war` | 25 个差异文件，用来试差异树、路径过滤、展开 / 收起 |
+| `demo-bulk320-v1.war` / `demo-bulk320-v2.war` | 320 个差异文件，超过上限（默认 300）时触发「差异详情」 |
 
 ## 测试
 

@@ -31,13 +31,13 @@
 .cmp-head-main h3 {
   margin: 0;
   font-size: 16px;
-  font-family: Consolas, monospace;
+  font-family: var(--font);
 }
 
 .cmp-path {
   font-size: 12px;
   color: var(--muted);
-  font-family: Consolas, monospace;
+  font-family: var(--font);
   word-break: break-all;
 }
 
@@ -98,7 +98,7 @@
   margin-left: 8px;
   font-weight: 400;
   color: var(--muted);
-  font-family: Consolas, monospace;
+  font-family: var(--font);
 }
 
 /* 两列各自独立滚动：纵向滚动由 JS 双向同步，横向各滚各的（长行不换行，行高才恒定） */
@@ -150,7 +150,7 @@
   height: 21px;
   line-height: 20px;
   border-bottom: 1px solid #f4f6fa;
-  font-family: Consolas, monospace;
+  font-family: var(--font);
   font-size: 12.5px;
 }
 
