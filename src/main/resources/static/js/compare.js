@@ -1,5 +1,6 @@
 /* 单个文本文件的左右对照：点差异树里的「详情」按钮时，现场向服务端要这一个文件的新旧内容与逐行差异。
-   依赖 app.js 暴露的 window.DP（取当前任务的差异条目与 taskId）。 */
+   依赖 app.js 暴露的 window.DP（取当前任务的差异条目与 taskId）。
+   两列是各自独立的滚动容器：纵向滚动双向同步，横向各滚各的，长行不换行，所以每行高度恒定。 */
 (function () {
   var CONTEXT = 3;
   var BIG_FILE_LINES = 2000;
@@ -34,9 +35,23 @@
 
   function isOpen() { return modal().classList.contains("show"); }
 
+  function showLoading(message) {
+    var box = $("cmpLoading");
+    box.textContent = message;
+    box.classList.remove("hide");
+  }
+
+  function hideLoading() { $("cmpLoading").classList.add("hide"); }
+
+  function clearPanes() {
+    $("cmpRowsOld").innerHTML = "";
+    $("cmpRowsNew").innerHTML = "";
+  }
+
   function close() {
     modal().classList.remove("show");
-    $("cmpBody").innerHTML = "";
+    clearPanes();
+    hideLoading();
     state.taskId = null;
     state.change = null;
     state.rows = [];
@@ -50,11 +65,12 @@
     state.viewable = false;
     state.rows = [];
     state.diffIndexes = [];
+    clearPanes();
     $("cmpStat").textContent = "";
     $("cmpOldMeta").textContent = "";
     $("cmpNewMeta").textContent = "";
     $("cmpOnlyChanges").disabled = true;
-    $("cmpBody").innerHTML = '<div class="cmp-loading">' + esc(message) + '</div>';
+    showLoading(message);
   }
 
   /** 行内变动区间标注：hunk 为 [start, end)，start>=end 时说明这一侧没变（纯插入/纯删除的另一侧） */
@@ -67,26 +83,25 @@
       + esc(text.slice(end));
   }
 
-  function cellHtml(side, no, text, hunk, markClass) {
+  function cellHtml(side, row, index) {
+    var text = side === "old" ? row.oldText : row.newText;
+    var no = side === "old" ? row.oldNo : row.newNo;
+    var hunk = side === "old" ? row.oldHunk : row.newHunk;
+    var markClass = side === "old" ? "del-char" : "add-char";
     var empty = (text === null || text === undefined);
-    var cls = "cmp-cell " + side + (empty ? " empty" : "");
-    var noText = (no === null || no === undefined) ? "" : no;
+    var cls = "cmp-cell " + side + " " + row.type + (empty ? " cmp-empty" : "");
     var content = empty ? "" : withMarks(text, hunk, markClass);
-    return '<div class="' + cls + '"><span class="no">' + noText + '</span>'
+    return '<div class="' + cls + '" data-i="' + index + '">'
+      + '<span class="no">' + ((no === null || no === undefined) ? "" : no) + "</span>"
       + '<span class="code">' + content + "</span></div>";
   }
 
-  function rowHtml(row, index) {
-    var oldCell = cellHtml("old", row.oldNo, row.oldText, row.oldHunk, "del-char");
-    var newCell = cellHtml("new", row.newNo, row.newText, row.newHunk, "add-char");
-    return '<div class="cmp-row ' + row.type + '" data-i="' + index + '">' + oldCell + newCell + "</div>";
-  }
-
-  function render() {
+  function gapHtml(from, to) {
+    return '<div class="cmp-gap">… 省略 ' + (to - from + 1) + " 行相同内容 …</div>";
+  }  function render() {
     var rows = state.rows;
-    var body = $("cmpBody");
     if (!rows.length) {
-      body.innerHTML = '<div class="cmp-loading">这个文件两边都没有内容</div>';
+      showLoading("这个文件两边都没有内容");
       return;
     }
     var blocks = [];
@@ -100,9 +115,7 @@
       var lastKept = -1;
       for (var i = 0; i < rows.length; i++) {
         if (!keep[i]) { continue; }
-        if (i > lastKept + 1) {
-          blocks.push({ gap: true, from: lastKept + 1, to: i - 1 });
-        }
+        if (i > lastKept + 1) { blocks.push({ gap: true, from: lastKept + 1, to: i - 1 }); }
         blocks.push({ index: i });
         lastKept = i;
       }
@@ -110,29 +123,39 @@
       for (var j = 0; j < rows.length; j++) { blocks.push({ index: j }); }
     }
 
-    var html = "";
+    var oldHtml = "";
+    var newHtml = "";
     for (var b = 0; b < blocks.length; b++) {
       var block = blocks[b];
       if (block.gap) {
-        var hidden = block.to - block.from + 1;
-        html += '<div class="cmp-gap">… 省略 ' + hidden + " 行相同内容 …</div>";
+        // 折叠提示只放在左侧，右侧用同高空白条占位，保证两边行位对齐
+        oldHtml += gapHtml(block.from, block.to);
+        newHtml += '<div class="cmp-gap"></div>';
       } else {
-        html += rowHtml(rows[block.index], block.index);
+        oldHtml += cellHtml("old", rows[block.index], block.index);
+        newHtml += cellHtml("new", rows[block.index], block.index);
       }
     }
-    body.innerHTML = html;
+    $("cmpRowsOld").innerHTML = oldHtml;
+    $("cmpRowsNew").innerHTML = newHtml;
+    $("cmpPaneOld").scrollTop = 0;
+    $("cmpPaneNew").scrollTop = 0;
+    hideLoading();
     highlight();
   }
 
   function highlight() {
-    var body = $("cmpBody");
-    var previous = body.querySelector(".cmp-row.current");
-    if (previous) { previous.classList.remove("current"); }
+    var lit = document.querySelectorAll("#cmpRowsOld .cmp-cell.current, #cmpRowsNew .cmp-cell.current");
+    for (var i = 0; i < lit.length; i++) { lit[i].classList.remove("current"); }
     if (state.current < 0) { return; }
-    var target = body.querySelector('.cmp-row[data-i="' + state.current + '"]');
-    if (!target) { return; }
-    target.classList.add("current");
-    target.scrollIntoView({ block: "center" });
+    var oldCell = $("cmpRowsOld").querySelector('[data-i="' + state.current + '"]');
+    var newCell = $("cmpRowsNew").querySelector('[data-i="' + state.current + '"]');
+    if (oldCell) { oldCell.classList.add("current"); }
+    if (newCell) { newCell.classList.add("current"); }
+    if (!oldCell) { return; }
+    var pane = $("cmpPaneOld");
+    var target = Math.max(0, oldCell.offsetTop - pane.clientHeight / 2 + 10);
+    if (Math.abs(pane.scrollTop - target) > 2) { pane.scrollTop = target; }
   }
 
   function step(delta) {
@@ -153,8 +176,8 @@
     var change = DP.getChange(index);
     var taskId = DP.getTaskId();
     if (!change || !taskId) {
-      fail("没有拿到这个任务的差异信息，请重新生成补丁后再试");
       modal().classList.add("show");
+      fail("没有拿到这个任务的差异信息，请重新生成补丁后再试");
       return;
     }
 
@@ -175,8 +198,9 @@
     $("cmpStat").textContent = "正在读取…";
     $("cmpOnlyChanges").checked = false;
     $("cmpOnlyChanges").disabled = true;
-    $("cmpBody").innerHTML = '<div class="cmp-loading">正在读取两个版本的文件内容…</div>';
-    $("cmpTip").textContent = "差异行已标出色块：删除（红）、新增（绿）、修改（黄底 + 行内标红旧内容 / 标绿新内容）";
+    clearPanes();
+    showLoading("正在读取两个版本的文件内容…");
+    $("cmpTip").textContent = "差异行已标出色块：删除（红）、新增（绿）、修改（黄底 + 行内标红旧内容 / 标绿新内容）；长行不换行，可在每列里左右滚动";
     modal().classList.add("show");
 
     var url = "api/patch/tasks/" + encodeURIComponent(taskId)
@@ -206,7 +230,7 @@
         $("cmpStat").textContent = "两版内容逐行一致（可能是行尾或编码层面的差异）";
       }
       if (data.coarse) {
-        $("cmpTip").textContent = "这段差异过大，已按整块替换展示（红=旧版本内容，绿=新版本内容）";
+        $("cmpTip").textContent = "这段差异过大，已按整块替换展示（红=旧版本内容，绿=新版本内容）；长行不换行，可在每列里左右滚动";
       }
       var big = state.rows.length > BIG_FILE_LINES;
       state.onlyChanges = big;
@@ -218,6 +242,14 @@
     });
   };
 
+  /** 左右两列的纵向滚动双向同步：只同步纵向，横向各滚各的 */
+  function linkScroll(a, b) {
+    a.addEventListener("scroll", function () {
+      if (Math.abs(b.scrollTop - a.scrollTop) < 1) { return; }
+      b.scrollTop = a.scrollTop;
+    }, { passive: true });
+  }
+
   function bind() {
     var target = modal();
     if (!target) { return; }
@@ -226,12 +258,15 @@
     $("cmpNext").onclick = function () { step(1); };
     $("cmpOnlyChanges").onchange = function () {
       state.onlyChanges = this.checked;
+      state.current = -1;
       render();
     };
     // 和设置弹框一致：点旁边空白不关闭，避免误关
     target.onclick = function (e) {
       if (e.target === this) { e.stopPropagation(); }
     };
+    linkScroll($("cmpPaneOld"), $("cmpPaneNew"));
+    linkScroll($("cmpPaneNew"), $("cmpPaneOld"));
     document.addEventListener("keydown", function (e) {
       if (!isOpen()) { return; }
       var tag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : "";

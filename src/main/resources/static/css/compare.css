@@ -101,86 +101,113 @@
   font-family: Consolas, monospace;
 }
 
+/* 两列各自独立滚动：纵向滚动由 JS 双向同步，横向各滚各的（长行不换行，行高才恒定） */
 .cmp-body {
+  position: relative;
   flex: 1;
-  min-height: 220px;
-  overflow: auto;
+  min-height: 240px;
+  display: flex;
+  overflow: hidden;
   background: var(--card);
 }
 
+.cmp-pane {
+  flex: 1 1 50%;
+  min-width: 0;
+  overflow: auto;
+}
+
+.cmp-pane + .cmp-pane {
+  border-left: 1px solid var(--line);
+}
+
+.cmp-rows {
+  position: relative;
+}
+
 .cmp-loading {
-  padding: 40px 20px;
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 20px;
   text-align: center;
   color: var(--muted);
   font-size: 13px;
   line-height: 1.8;
+  background: var(--card);
+  z-index: 3;
 }
 
-.cmp-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  border-bottom: 1px solid #f4f6fa;
+.cmp-loading.hide {
+  display: none;
 }
 
 .cmp-cell {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
+  height: 21px;
+  line-height: 20px;
+  border-bottom: 1px solid #f4f6fa;
   font-family: Consolas, monospace;
   font-size: 12.5px;
-  line-height: 1.6;
-  min-width: 0;
-}
-
-.cmp-cell.new {
-  border-left: 1px solid var(--line);
 }
 
 .cmp-cell .no {
+  position: sticky;
+  left: 0;
+  z-index: 2;
   flex: none;
-  width: 46px;
+  width: 44px;
   padding-right: 6px;
   text-align: right;
   color: var(--muted);
+  background: inherit;
   user-select: none;
   border-right: 1px solid #f0f2f8;
 }
 
 .cmp-cell .code {
-  flex: 1;
-  min-width: 0;
+  flex: none;
   padding: 0 8px;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  white-space: pre;
   color: var(--text);
 }
 
-.cmp-cell.empty .code {
+.cmp-cell.cmp-empty {
   background: #fafbfd;
-  min-height: 100%;
 }
 
-.cmp-row.del .cmp-cell.old {
+.cmp-cell.cmp-empty .code {
+  color: transparent;
+}
+
+/* 删除行：旧侧红底 */
+.cmp-cell.old.del {
   background: #fdecec;
 }
 
-.cmp-row.del .cmp-cell.old .no {
+.cmp-cell.old.del .no {
   color: #b34444;
 }
 
-.cmp-row.add .cmp-cell.new {
+/* 新增行：新侧绿底 */
+.cmp-cell.new.add {
   background: #e9f8f0;
 }
 
-.cmp-row.add .cmp-cell.new .no {
+.cmp-cell.new.add .no {
   color: #1a7f4b;
 }
 
-.cmp-row.mod .cmp-cell.old,
-.cmp-row.mod .cmp-cell.new {
+/* 修改行：两侧黄底 + 行内片段标记 */
+.cmp-cell.old.mod,
+.cmp-cell.new.mod {
   background: #fff8e1;
 }
 
-.cmp-row.mod .cmp-cell .no {
+.cmp-cell.mod .no {
   color: #9a7512;
 }
 
@@ -198,20 +225,20 @@ mark.add-char {
   padding: 0 1px;
 }
 
-.cmp-row.current {
-  position: relative;
-  z-index: 1;
-  outline: 2px solid var(--blue);
-  outline-offset: -2px;
+.cmp-cell.current {
+  box-shadow: inset 0 0 0 2px var(--blue);
 }
 
 .cmp-gap {
-  padding: 4px 12px;
+  height: 24px;
+  line-height: 23px;
+  padding: 0 12px;
   text-align: center;
   font-size: 12px;
   color: var(--muted);
   background: #f7f9fe;
   border-bottom: 1px dashed var(--line);
+  white-space: nowrap;
 }
 
 .cmp-tip {
@@ -220,66 +247,6 @@ mark.add-char {
   color: var(--muted);
   border-top: 1px solid var(--line);
   line-height: 1.6;
-}
-
-/* ---------- 深色模式 ---------- */
-body.dark .cmp-colhead {
-  background: #18202f;
-}
-
-body.dark .cmp-col-title {
-  color: #a8c3ff;
-}
-
-body.dark .cmp-row {
-  border-bottom-color: #1e2739;
-}
-
-body.dark .cmp-cell .no {
-  border-right-color: #232d42;
-}
-
-body.dark .cmp-cell.empty .code {
-  background: repeating-linear-gradient(135deg, #141b28, #141b28 6px, #171f2e 6px, #171f2e 12px);
-}
-
-body.dark .cmp-row.del .cmp-cell.old {
-  background: #33191b;
-}
-
-body.dark .cmp-row.del .cmp-cell.old .no {
-  color: #f58080;
-}
-
-body.dark .cmp-row.add .cmp-cell.new {
-  background: #16331f;
-}
-
-body.dark .cmp-row.add .cmp-cell.new .no {
-  color: #4fd08a;
-}
-
-body.dark .cmp-row.mod .cmp-cell.old,
-body.dark .cmp-row.mod .cmp-cell.new {
-  background: #2a2313;
-}
-
-body.dark .cmp-row.mod .cmp-cell .no {
-  color: #f0b45e;
-}
-
-body.dark mark.del-char {
-  background: #5c2226;
-  color: #ffb4b4;
-}
-
-body.dark mark.add-char {
-  background: #1d4a2c;
-  color: #a8f0c0;
-}
-
-body.dark .cmp-gap {
-  background: #18202f;
 }
 
 /* 差异树里「修改」行上的详情按钮：贴着右侧的文件大小，比普通 .mini 更小一号 */
@@ -316,6 +283,66 @@ body.dark .tree-file .detail-btn:hover {
   color: #c3d7ff;
 }
 
+/* ---------- 深色模式 ---------- */
+body.dark .cmp-colhead {
+  background: #18202f;
+}
+
+body.dark .cmp-col-title {
+  color: #a8c3ff;
+}
+
+body.dark .cmp-cell {
+  border-bottom-color: #1e2739;
+}
+
+body.dark .cmp-cell .no {
+  border-right-color: #232d42;
+}
+
+body.dark .cmp-cell.cmp-empty {
+  background: #141b28;
+}
+
+body.dark .cmp-cell.old.del {
+  background: #33191b;
+}
+
+body.dark .cmp-cell.old.del .no {
+  color: #f58080;
+}
+
+body.dark .cmp-cell.new.add {
+  background: #16331f;
+}
+
+body.dark .cmp-cell.new.add .no {
+  color: #4fd08a;
+}
+
+body.dark .cmp-cell.old.mod,
+body.dark .cmp-cell.new.mod {
+  background: #2a2313;
+}
+
+body.dark .cmp-cell.mod .no {
+  color: #f0b45e;
+}
+
+body.dark mark.del-char {
+  background: #5c2226;
+  color: #ffb4b4;
+}
+
+body.dark mark.add-char {
+  background: #1d4a2c;
+  color: #a8f0c0;
+}
+
+body.dark .cmp-gap {
+  background: #18202f;
+}
+
 @media (max-width: 900px) {
   #textDiffModal .cmp-card {
     width: 96vw;
@@ -323,6 +350,6 @@ body.dark .tree-file .detail-btn:hover {
   }
 
   .cmp-cell .no {
-    width: 42px;
+    width: 38px;
   }
 }

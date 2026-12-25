@@ -405,3 +405,43 @@
     .wrap { padding: 24px 14px 48px; }
     input[type="text"] { flex-basis: 100%; }
   }
+
+/* ---------- 全局滚动条：统一收窄成 8px 圆角细条 ---------- */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #c9d3e4 transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: #c9d3e4;
+  border-radius: 8px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: #acb9cd;
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+body.dark * {
+  scrollbar-color: #3a4864 transparent;
+}
+
+body.dark *::-webkit-scrollbar-thumb {
+  background: #3a4864;
+}
+
+body.dark *::-webkit-scrollbar-thumb:hover {
+  background: #4b5c7e;
+}
