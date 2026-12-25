@@ -131,6 +131,7 @@
   .stat .v { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
   .stat.add .v { color: var(--green); }
   .stat.mod .v { color: var(--blue); }
+  .stat.up .v { color: #7c3aed; font-size: 20px; }
   .stat.del .v { color: var(--red); }
   .stat.bytes .v { font-size: 18px; }
 
@@ -181,8 +182,10 @@
   .tree-dir .arrow { display: inline-block; width: 12px; color: var(--muted); transition: transform .15s; }
   .tree-dir.collapsed .arrow { transform: rotate(-90deg); }
   .tree-dir .cnt { font-weight: 400; font-size: 11.5px; color: var(--muted); background: #f0f3fa; padding: 1px 6px; border-radius: 6px; }
-  .tree-file { font-family: Consolas, monospace; }
+  .tree-file { font-family: Consolas, monospace; cursor: pointer; }
+  .tree-file:hover, .tree-file.active { background: #f2f7ff; }
   .tree-file .name { word-break: break-all; }
+  .tree-file .old-jar { font-size: 11.5px; color: var(--muted); white-space: nowrap; }
   .tree-file .num { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
   .tree-children.collapsed { display: none; }
   table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
@@ -197,6 +200,7 @@
   .badge { font-family: inherit; font-size: 11px; padding: 2px 6px; border-radius: 5px; font-weight: 600; }
   .badge.ADDED { background: #e9f8f0; color: var(--green); }
   .badge.MODIFIED { background: #eef3ff; color: var(--blue); }
+  .badge.UPGRADED { background: #f1ecfd; color: #7c3aed; }
   .badge.DELETED { background: #fdecec; color: var(--red); }
   .empty { padding: 24px; text-align: center; color: var(--muted); font-size: 13px; }
 
@@ -354,9 +358,12 @@
   body.dark .tree-dir:hover { background: #1b2739; }
   body.dark .tree-dir .cnt { background: #232d42; }
   body.dark .tree-file, body.dark tbody td { border-bottom-color: #1e2739; }
+  body.dark .tree-file:hover, body.dark .tree-file.active { background: #1b2739; }
+  body.dark .tree-file .old-jar { color: #7d8ba4; }
   body.dark .note code, body.dark .settings-file-tip code { background: #232d42; color: #cfd9ee; }
   body.dark .badge.ADDED { background: #16331f; color: #4fd08a; }
   body.dark .badge.MODIFIED { background: #17253c; color: #9dbcff; }
+  body.dark .badge.UPGRADED { background: #241f3d; color: #c4a7ff; }
   body.dark .badge.DELETED { background: #33191b; color: #f58080; }
   body.dark .modal { background: rgba(3, 6, 12, .68); }
   body.dark .modal-card { background: var(--card); }
@@ -369,6 +376,30 @@
   body.dark .err-box { border-color: #5a2a2a; background: #2b1717; color: #ffb4b4; }
   body.dark .toast { background: #e7ecf7; color: #0e131f; }
   body.dark .toast.err { background: #b91c1c; color: #fff; }
+
+  /* ---------- 单个文件的差异信息浮层（点文件树里的某一行弹出） ---------- */
+  .diff-pop {
+    display: none; position: fixed; z-index: 60; width: 430px; max-width: calc(100vw - 24px);
+    background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 12px;
+    box-shadow: 0 12px 32px rgba(23, 43, 77, .16); padding: 14px 16px 12px;
+  }
+  .diff-pop.show { display: block; }
+  .diff-pop-close {
+    position: absolute; right: 8px; top: 6px; width: 24px; height: 24px; padding: 0; border: 0;
+    background: transparent; color: var(--muted); font-size: 18px; line-height: 1; cursor: pointer; border-radius: 6px;
+  }
+  .diff-pop-close:hover { background: #f0f3fa; color: var(--text); }
+  .diff-pop-head { display: flex; align-items: center; gap: 8px; padding-right: 24px; margin-bottom: 8px; }
+  .diff-pop-title { font-family: Consolas, monospace; font-size: 13px; font-weight: 600; word-break: break-all; }
+  .diff-pop-body { display: block; }
+  .diff-row { display: flex; gap: 10px; padding: 3px 0; font-size: 12.5px; line-height: 1.6; }
+  .diff-row .k { flex: none; width: 86px; color: var(--muted); }
+  .diff-row .v { flex: 1; word-break: break-all; }
+  .diff-row .v.mono { font-family: Consolas, monospace; font-size: 11.5px; color: #3b4a6b; }
+  .diff-note { margin: 8px 0 0; font-size: 12px; color: var(--muted); line-height: 1.65; }
+  body.dark .diff-pop { background: var(--card); }
+  body.dark .diff-pop-close:hover { background: #232d42; color: var(--text); }
+  body.dark .diff-row .v.mono { color: #9dbcff; }
 
   @media (max-width: 720px) {
     .wrap { padding: 24px 14px 48px; }

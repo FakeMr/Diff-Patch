@@ -27,12 +27,16 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.FileVisitResult;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.FileVisitOption;
+import java.security.MessageDigest;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.TreeMap;
 import java.util.zip.ZipEntry;
@@ -120,9 +124,6 @@ public class PatchGenerator {
         Map<String, Path> oldFiles = scan(older.getRoot());
 
         List<FileChange> changes = new ArrayList<FileChange>();
-        int added = 0;
-        int modified = 0;
-        int deleted = 0;
         long lineEndingIgnored = 0L;
         long classNoiseIgnored = 0L;
         long compareTotal = newFiles.size();
@@ -135,12 +136,10 @@ public class PatchGenerator {
             Path oldFile = oldFiles.get(relative);
             if (oldFile == null) {
                 changes.add(new FileChange(relative, ChangeType.ADDED, newSize, -1L));
-                added++;
             } else {
                 CompareResult outcome = compare(newFile, oldFile, relative);
                 if (outcome == CompareResult.DIFFERENT) {
                     changes.add(new FileChange(relative, ChangeType.MODIFIED, newSize, Files.size(oldFile)));
-                    modified++;
                 } else if (outcome == CompareResult.SAME_BY_LINE_ENDINGS) {
                     // 大小不同却判定为相同 → 只差行分隔符，记录下来方便核对
                     lineEndingIgnored++;
@@ -159,11 +158,30 @@ public class PatchGenerator {
         for (String relative : oldFiles.keySet()) {
             if (!newFiles.containsKey(relative)) {
                 changes.add(new FileChange(relative, ChangeType.DELETED, 0L, Files.size(oldFiles.get(relative))));
-                deleted++;
             }
         }
 
+        // 识别「jar 包版本升级」：同一目录下同一 artifact 的旧 jar 消失、新版本 jar 出现 → 算修改，不算新增/删除
+        int upgraded = pairJarUpgrades(changes);
         Collections.sort(changes, (a, b) -> a.getPath().compareTo(b.getPath()));
+
+        // 配对之后再统一统计（版本升级计入修改）
+        int added = 0;
+        int modified = 0;
+        int deleted = 0;
+        for (FileChange change : changes) {
+            if (change.getType() == ChangeType.ADDED) {
+                added++;
+            } else if (change.getType() == ChangeType.DELETED) {
+                deleted++;
+            } else {
+                // MODIFIED 和 UPGRADED 都算修改
+                modified++;
+            }
+        }
+
+        // 为每条差异补上新旧 SHA-256，页面点开文件时可以直接对比
+        fillHashes(changes, newFiles, oldFiles, progress);
 
         // 设置里的「最大补丁文件数量」上限校验
         int patchFileCount = added + modified;
@@ -172,7 +190,7 @@ public class PatchGenerator {
             long unchanged = (long) newFiles.size() - added - modified;
             throw new PatchLimitExceededException("本次差异文件 " + patchFileCount + " 个，超过最大补丁文件数量 "
                     + maxPatchFiles + " 个。如果补丁文件太多建议升级版本，或联系项目作者郏高阳。",
-                    new DiffSummary(newFiles.size(), oldFiles.size(), added, modified, deleted, unchanged));
+                    new DiffSummary(newFiles.size(), oldFiles.size(), added, modified, deleted, unchanged, upgraded));
         }
 
         Path outputDir = resolveOutputDir(request.getOutputDir(), newer.getSource());
@@ -182,10 +200,10 @@ public class PatchGenerator {
 
         progress.update("COPY", 0, changes.size(), "写入差异文件");
         long copiedBytes = 0L;
-        long copyTotal = added + modified;
+        long copyTotal = changes.size() - deleted;
         long copied = 0L;
         for (FileChange change : changes) {
-            if (change.getType() == ChangeType.DELETED) {
+            if (!change.getType().isPatchable()) {
                 continue;
             }
             Path source = newFiles.get(change.getPath());
@@ -203,7 +221,7 @@ public class PatchGenerator {
         if (settingsService.isManifestEnabled()) {
             progress.update("COPY", copyTotal, copyTotal, "生成补丁清单");
             manifestFile = writeManifest(patchDir, request, newer, older, changes, added, modified, deleted,
-                    lineEndingIgnored, classNoiseIgnored);
+                    upgraded, lineEndingIgnored, classNoiseIgnored);
         }
 
         progress.update("ZIP", 0, copied + (manifestFile == null ? 0 : 1), "压缩补丁包");
@@ -223,6 +241,7 @@ public class PatchGenerator {
         result.setAddedCount(added);
         result.setModifiedCount(modified);
         result.setDeletedCount(deleted);
+        result.setUpgradedCount(upgraded);
         result.setUnchangedCount((long) newFiles.size() - added - modified);
         result.setLineEndingIgnoredCount(lineEndingIgnored);
         result.setClassNoiseIgnoredCount(classNoiseIgnored);
@@ -238,10 +257,224 @@ public class PatchGenerator {
             result.setChanges(changes);
         }
 
-        log.info("补丁生成完成: 新增 {} 个, 修改 {} 个, 删除 {} 个, 仅行分隔符不同(已忽略) {} 个, "
+        log.info("补丁生成完成: 新增 {} 个, 修改 {} 个（其中 jar 版本升级 {} 个）, 删除 {} 个, 仅行分隔符不同(已忽略) {} 个, "
                         + "class 编译差异(已忽略) {} 个, 输出 {}",
-                added, modified, deleted, lineEndingIgnored, classNoiseIgnored, patchDir);
+                added, modified, upgraded, deleted, lineEndingIgnored, classNoiseIgnored, patchDir);
         return result;
+    }
+
+    // ------------------------------------------------------------------ jar 包版本升级识别
+
+    /** 常见 Maven 分类器后缀；带这些后缀的 jar 只和带同样后缀的 jar 配对（避免把 sources 包配到主包上） */
+    private static final List<String> JAR_CLASSIFIERS = Collections.unmodifiableList(Arrays.asList(
+            "sources", "javadoc", "tests", "test-sources"));
+
+    private static final Comparator<FileChange> JAR_PATH_ORDER = new Comparator<FileChange>() {
+        @Override
+        public int compare(FileChange a, FileChange b) {
+            return a.getPath().compareTo(b.getPath());
+        }
+    };
+
+    /** jar 文件名解析结果：目录 + artifact 名 + 版本 + 分类器 */
+    static final class JarArtifact {
+
+        final String dir;
+
+        final String base;
+
+        final String version;
+
+        final String classifier;
+
+        JarArtifact(String dir, String base, String version, String classifier) {
+            this.dir = dir;
+            this.base = base;
+            this.version = version;
+            this.classifier = classifier;
+        }
+
+        /** 配对用的 key：同目录 + 同 artifact + 同分类器 */
+        String groupKey() {
+            return dir + "|" + base.toLowerCase(Locale.ROOT) + "|" + classifier;
+        }
+    }
+
+    /**
+     * 解析 {@code xxx-1.2.3.jar}：版本号从「最后一个以数字开头的 - 分段」开始，所以
+     * {@code bcprov-jdk15on-1.69.jar} 的 artifact 是 {@code bcprov-jdk15on}、版本是 {@code 1.69}；
+     * {@code spring-expression-4.3.29.RELEASE.jar} 的 artifact 是 {@code spring-expression}、版本是 {@code 4.3.29.RELEASE}。
+     * 不是 .jar 或解析不出 artifact/版本时返回 null。
+     */
+    static JarArtifact parseJarArtifact(String relativePath) {
+        if (relativePath == null) {
+            return null;
+        }
+        int slash = relativePath.lastIndexOf('/');
+        String dir = slash >= 0 ? relativePath.substring(0, slash) : "";
+        String name = slash >= 0 ? relativePath.substring(slash + 1) : relativePath;
+        if (!name.toLowerCase(Locale.ROOT).endsWith(".jar") || name.length() <= 4) {
+            return null;
+        }
+        String[] parts = name.substring(0, name.length() - 4).split("-");
+        if (parts.length < 2) {
+            return null;
+        }
+        int versionStart = -1;
+        for (int i = parts.length - 1; i >= 1; i--) {
+            String part = parts[i];
+            if (!part.isEmpty() && Character.isDigit(part.charAt(0))) {
+                versionStart = i;
+                break;
+            }
+        }
+        if (versionStart < 1) {
+            return null;
+        }
+        StringBuilder base = new StringBuilder();
+        for (int i = 0; i < versionStart; i++) {
+            if (i > 0) {
+                base.append('-');
+            }
+            base.append(parts[i]);
+        }
+        StringBuilder version = new StringBuilder();
+        for (int i = versionStart; i < parts.length; i++) {
+            if (i > versionStart) {
+                version.append('-');
+            }
+            version.append(parts[i]);
+        }
+        if (base.length() == 0 || version.length() == 0) {
+            return null;
+        }
+        String versionText = version.toString();
+        String classifier = "";
+        int dash = versionText.lastIndexOf('-');
+        if (dash > 0) {
+            String tail = versionText.substring(dash + 1).toLowerCase(Locale.ROOT);
+            if (JAR_CLASSIFIERS.contains(tail)) {
+                classifier = tail;
+            }
+        }
+        return new JarArtifact(dir, base.toString(), versionText, classifier);
+    }
+
+    /**
+     * 把「同一目录下同 artifact、版本号不同」的一对「新增 jar + 删除 jar」合并成一条「版本升级」：
+     * 升级按修改处理（写补丁时复制新 jar），不再单独算新增和删除。
+     *
+     * @return 合并出的版本升级条数
+     */
+    private int pairJarUpgrades(List<FileChange> changes) {
+        Map<String, List<FileChange>> addedGroups = new HashMap<String, List<FileChange>>();
+        Map<String, List<FileChange>> deletedGroups = new HashMap<String, List<FileChange>>();
+
+        for (FileChange change : changes) {
+            JarArtifact artifact = parseJarArtifact(change.getPath());
+            if (artifact == null) {
+                continue;
+            }
+            if (change.getType() == ChangeType.ADDED) {
+                group(addedGroups, artifact.groupKey()).add(change);
+            } else if (change.getType() == ChangeType.DELETED) {
+                group(deletedGroups, artifact.groupKey()).add(change);
+            }
+        }
+
+        List<FileChange> consumed = new ArrayList<FileChange>();
+        int paired = 0;
+        for (Map.Entry<String, List<FileChange>> entry : addedGroups.entrySet()) {
+            List<FileChange> deletedList = deletedGroups.get(entry.getKey());
+            if (deletedList == null || deletedList.isEmpty()) {
+                continue;
+            }
+            List<FileChange> addedList = new ArrayList<FileChange>(entry.getValue());
+            Collections.sort(addedList, JAR_PATH_ORDER);
+            Collections.sort(deletedList, JAR_PATH_ORDER);
+            int count = Math.min(addedList.size(), deletedList.size());
+            for (int i = 0; i < count; i++) {
+                FileChange addedChange = addedList.get(i);
+                FileChange deletedChange = deletedList.get(i);
+                if (addedChange.getPath().equals(deletedChange.getPath())) {
+                    continue;
+                }
+                addedChange.setType(ChangeType.UPGRADED);
+                addedChange.setOldPath(deletedChange.getPath());
+                addedChange.setOldSize(deletedChange.getOldSize());
+                consumed.add(deletedChange);
+                paired++;
+                log.debug("jar 版本升级: {} -> {}", deletedChange.getPath(), addedChange.getPath());
+            }
+        }
+        if (!consumed.isEmpty()) {
+            changes.removeAll(consumed);
+        }
+        if (paired > 0) {
+            log.info("识别到 {} 组 jar 包版本升级（按修改处理，不单独算新增/删除）", paired);
+        }
+        return paired;
+    }
+
+    private List<FileChange> group(Map<String, List<FileChange>> groups, String key) {
+        List<FileChange> list = groups.get(key);
+        if (list == null) {
+            list = new ArrayList<FileChange>();
+            groups.put(key, list);
+        }
+        return list;
+    }
+
+    // ------------------------------------------------------------------ 文件哈希
+
+    /** 给每条差异补上新旧文件的 SHA-256，页面点开某个文件时可以直接对比哈希 */
+    private void fillHashes(List<FileChange> changes, Map<String, Path> newFiles, Map<String, Path> oldFiles,
+                            Progress progress) throws IOException {
+        progress.update("HASH", 0, changes.size(), "计算文件哈希");
+        int index = 0;
+        for (FileChange change : changes) {
+            if (change.getType().isPatchable()) {
+                Path file = newFiles.get(change.getPath());
+                if (file != null) {
+                    change.setNewHash(sha256(file));
+                }
+            }
+            String oldKey = change.getType() == ChangeType.UPGRADED ? change.getOldPath() : change.getPath();
+            if (change.getType() != ChangeType.ADDED && oldKey != null) {
+                Path file = oldFiles.get(oldKey);
+                if (file != null) {
+                    change.setOldHash(sha256(file));
+                }
+            }
+            index++;
+            if (index % 20 == 0 || index == changes.size()) {
+                progress.update("HASH", index, changes.size(),
+                        "计算文件哈希 " + index + " / " + changes.size());
+            }
+        }
+    }
+
+    private String sha256(Path file) throws IOException {
+        MessageDigest digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-256");
+        } catch (Exception e) {
+            throw new IOException("当前 JVM 不支持 SHA-256", e);
+        }
+        try (InputStream in = Files.newInputStream(file)) {
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                digest.update(buffer, 0, read);
+            }
+        }
+        byte[] bytes = digest.digest();
+        StringBuilder sb = new StringBuilder(bytes.length * 2);
+        for (byte b : bytes) {
+            sb.append(Character.forDigit((b >> 4) & 0xF, 16));
+            sb.append(Character.forDigit(b & 0xF, 16));
+        }
+        return sb.toString();
     }
 
     // ------------------------------------------------------------------ 扫描
@@ -488,7 +721,7 @@ public class PatchGenerator {
     }
 
     private Path writeManifest(Path patchDir, PatchRequest request, ResolvedSource newer, ResolvedSource older,
-                               List<FileChange> changes, int added, int modified, int deleted,
+                               List<FileChange> changes, int added, int modified, int deleted, int upgraded,
                                long lineEndingIgnored, long classNoiseIgnored) throws IOException {
         Path manifest = patchDir.resolve("patch-manifest.txt");
         List<String> lines = new ArrayList<String>();
@@ -496,7 +729,9 @@ public class PatchGenerator {
         lines.add("生成时间: " + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")));
         lines.add("新版本来源: " + newer.getSource() + " [" + newer.getTypeName() + "]");
         lines.add("旧版本来源: " + older.getSource() + " [" + older.getTypeName() + "]");
-        lines.add("新增: " + added + " 个，修改: " + modified + " 个，删除: " + deleted + " 个");
+        lines.add("新增: " + added + " 个，修改: " + modified + " 个"
+                + (upgraded > 0 ? "（其中 jar 包版本升级: " + upgraded + " 个）" : "")
+                + "，删除: " + deleted + " 个");
         if (lineEndingIgnored > 0) {
             lines.add("仅行分隔符不同(CRLF/LF)，已忽略: " + lineEndingIgnored + " 个");
         }
@@ -505,10 +740,17 @@ public class PatchGenerator {
         }
         lines.add("");
         lines.add("文件结构与被比较的来源保持一致，可直接覆盖到旧版本部署目录（或重新打包）。");
+        lines.add("说明：[版本升级] 指同一目录下同一 artifact 的旧 jar 被新版本 jar 取代（按修改处理，补丁里放的是新 jar）。");
         lines.add("");
-        lines.add("== 新增 / 修改 ==");
+        lines.add("== 新增 / 修改 / 版本升级 ==");
         for (FileChange change : changes) {
-            if (change.getType() != ChangeType.DELETED) {
+            if (change.getType() == ChangeType.DELETED) {
+                continue;
+            }
+            if (change.getType() == ChangeType.UPGRADED) {
+                lines.add("[版本升级] " + change.getPath() + "  (" + change.getNewSize() + " bytes)"
+                        + "  ← " + change.getOldPath() + " (" + change.getOldSize() + " bytes)");
+            } else {
                 lines.add("[" + change.getType().getLabel() + "] " + change.getPath()
                         + "  (" + change.getNewSize() + " bytes)");
             }

@@ -38,9 +38,13 @@ public class PatchResult {
 
     private int addedCount;
 
+    /** 修改文件数（已包含版本升级） */
     private int modifiedCount;
 
     private int deletedCount;
+
+    /** 其中 jar 包版本升级的对数 */
+    private int upgradedCount;
 
     private long unchangedCount;
 

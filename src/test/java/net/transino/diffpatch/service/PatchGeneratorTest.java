@@ -101,6 +101,117 @@ class PatchGeneratorTest {
     }
 
     @Test
+    void shouldTreatJarVersionUpgradeAsModified() throws IOException {
+        Path oldDir = tempDir.resolve("up-old");
+        Path newDir = tempDir.resolve("up-new");
+        Path outDir = tempDir.resolve("up-out");
+        Files.createDirectories(outDir);
+
+        writeRaw(oldDir.resolve("WEB-INF/lib/demo-1.0.0.jar"), new byte[]{1, 2, 3});
+        writeRaw(newDir.resolve("WEB-INF/lib/demo-1.2.0.jar"), new byte[]{9, 8, 7, 6});
+        write(oldDir.resolve("WEB-INF/classes/A.class"), "v1");
+        write(newDir.resolve("WEB-INF/classes/A.class"), "v2");
+
+        PatchRequest request = new PatchRequest();
+        request.setNewPath(newDir.toString());
+        request.setOldPath(oldDir.toString());
+        request.setOutputDir(outDir.toString());
+        request.setPatchName("up");
+
+        PatchResult result = patchGenerator.generate(request, tempDir.resolve("work-up"),
+                (phase, current, total, message) -> { });
+
+        // 旧 jar 消失 + 新 jar 出现 → 算一组版本升级（计入修改，不算新增/删除）
+        assertThat(result.getUpgradedCount()).isEqualTo(1);
+        assertThat(result.getAddedCount()).isZero();
+        assertThat(result.getDeletedCount()).isZero();
+        assertThat(result.getModifiedCount()).isEqualTo(2);
+        assertThat(result.getUnchangedCount()).isZero();
+
+        FileChange jar = null;
+        for (FileChange change : result.getChanges()) {
+            if (change.getPath().endsWith("demo-1.2.0.jar")) {
+                jar = change;
+            }
+        }
+        assertThat(jar).isNotNull();
+        assertThat(jar.getType()).isEqualTo(ChangeType.UPGRADED);
+        assertThat(jar.getOldPath()).isEqualTo("WEB-INF/lib/demo-1.0.0.jar");
+        assertThat(jar.getOldSize()).isEqualTo(3L);
+        assertThat(jar.getNewSize()).isEqualTo(4L);
+        assertThat(jar.getOldHash()).isNotNull();
+        assertThat(jar.getNewHash()).isNotNull();
+        assertThat(jar.getOldHash()).isNotEqualTo(jar.getNewHash());
+
+        Path patchDir = Paths.get(result.getPatchDir());
+        assertThat(patchDir.resolve("WEB-INF/lib/demo-1.2.0.jar")).exists();
+        assertThat(patchDir.resolve("WEB-INF/lib/demo-1.0.0.jar")).doesNotExist();
+
+        List<String> manifest = Files.readAllLines(Paths.get(result.getManifestFile()), StandardCharsets.UTF_8);
+        assertThat(manifest).anyMatch(line -> line.startsWith("[版本升级] WEB-INF/lib/demo-1.2.0.jar"));
+        assertThat(String.join("\n", manifest)).contains("jar 包版本升级: 1 个");
+    }
+
+    @Test
+    void shouldNotPairDifferentJarArtifacts() throws IOException {
+        Path oldDir = tempDir.resolve("no-up-old");
+        Path newDir = tempDir.resolve("no-up-new");
+        Path outDir = tempDir.resolve("no-up-out");
+        Files.createDirectories(outDir);
+
+        // artifact 名不同（bcprov-jdk15on 与 bcprov-jdk15to18），不能当成版本升级
+        writeRaw(oldDir.resolve("WEB-INF/lib/bcprov-jdk15on-1.69.jar"), new byte[]{1});
+        writeRaw(newDir.resolve("WEB-INF/lib/bcprov-jdk15to18-1.87.jar"), new byte[]{2});
+
+        PatchRequest request = new PatchRequest();
+        request.setNewPath(newDir.toString());
+        request.setOldPath(oldDir.toString());
+        request.setOutputDir(outDir.toString());
+        request.setPatchName("no-up");
+
+        PatchResult result = patchGenerator.generate(request, tempDir.resolve("work-no-up"),
+                (phase, current, total, message) -> { });
+
+        assertThat(result.getUpgradedCount()).isZero();
+        assertThat(result.getAddedCount()).isEqualTo(1);
+        assertThat(result.getDeletedCount()).isEqualTo(1);
+        assertThat(result.getModifiedCount()).isZero();
+
+        Map<String, ChangeType> changed = new TreeMap<String, ChangeType>();
+        for (FileChange change : result.getChanges()) {
+            changed.put(change.getPath(), change.getType());
+        }
+        assertThat(changed)
+                .containsEntry("WEB-INF/lib/bcprov-jdk15to18-1.87.jar", ChangeType.ADDED)
+                .containsEntry("WEB-INF/lib/bcprov-jdk15on-1.69.jar", ChangeType.DELETED);
+    }
+
+    @Test
+    void shouldParseJarArtifactName() {
+        PatchGenerator.JarArtifact spring =
+                PatchGenerator.parseJarArtifact("WEB-INF/lib/spring-expression-4.3.29.RELEASE.jar");
+        assertThat(spring).isNotNull();
+        assertThat(spring.dir).isEqualTo("WEB-INF/lib");
+        assertThat(spring.base).isEqualTo("spring-expression");
+        assertThat(spring.version).isEqualTo("4.3.29.RELEASE");
+        assertThat(spring.classifier).isEmpty();
+
+        PatchGenerator.JarArtifact bcprov =
+                PatchGenerator.parseJarArtifact("WEB-INF/lib/bcprov-jdk15on-1.69.jar");
+        assertThat(bcprov.base).isEqualTo("bcprov-jdk15on");
+        assertThat(bcprov.version).isEqualTo("1.69");
+
+        PatchGenerator.JarArtifact sources =
+                PatchGenerator.parseJarArtifact("WEB-INF/lib/demo-1.2.0-sources.jar");
+        assertThat(sources.base).isEqualTo("demo");
+        assertThat(sources.version).isEqualTo("1.2.0-sources");
+        assertThat(sources.classifier).isEqualTo("sources");
+
+        assertThat(PatchGenerator.parseJarArtifact("WEB-INF/lib/not-a-jar.txt")).isNull();
+        assertThat(PatchGenerator.parseJarArtifact("WEB-INF/lib/demo.jar")).isNull();
+    }
+
+    @Test
     void shouldRejectMixedFormats() throws IOException {
         Path warFile = tempDir.resolve("app-2.0.0.war");
         Map<String, String> entries = new TreeMap<String, String>();

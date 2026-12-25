@@ -18,13 +18,17 @@ public class DiffSummary {
 
     private int addedCount;
 
+    /** 修改文件数（已包含 jar 版本升级） */
     private int modifiedCount;
 
     private int deletedCount;
 
     private long unchangedCount;
 
-    /** 需要写入补丁的文件数（新增 + 修改） */
+    /** 版本升级的 jar 对数（属于修改，单独统计便于展示） */
+    private int upgradedCount;
+
+    /** 需要写入补丁的文件数（新增 + 修改，其中修改包含版本升级） */
     public int getPatchFileCount() {
         return addedCount + modifiedCount;
     }

@@ -3,14 +3,17 @@
     PENDING: "排队中",
     SCAN: "扫描文件",
     COMPARE: "比对文件内容",
+    HASH: "计算文件哈希",
     COPY: "写入差异文件",
     ZIP: "压缩补丁包",
     DONE: "已完成",
     FAILED: "失败"
   };
 
+  var TYPE_LABEL = { ADDED: "新增", MODIFIED: "修改", UPGRADED: "版本升级", DELETED: "删除" };
+
   var state = { taskId: null, timer: null, result: null, tab: "changed", env: {}, settings: null,
-    limitSummary: null, outputTouched: false, pickerUnavailable: false };
+    limitSummary: null, outputTouched: false, pickerUnavailable: false, popItems: [], popIndex: -1 };
   var $ = function (id) { return document.getElementById(id); };
 
   function toast(message, isError) {
@@ -317,6 +320,7 @@
     $("sAdded").textContent = num(result.addedCount);
     $("sModified").textContent = num(result.modifiedCount);
     $("sDeleted").textContent = num(result.deletedCount);
+    if ($("sUpgraded")) { $("sUpgraded").textContent = num(result.upgradedCount); }
     $("sUnchanged").textContent = num(result.unchangedCount);
     $("sSize").textContent = humanSize(result.zipBytes);
     $("rPatchDir").textContent = result.patchDir || "-";
@@ -325,6 +329,8 @@
       + "　旧版本：" + (result.oldSourceType || "")
       + "　耗时：" + (num(result.durationMs) / 1000).toFixed(1) + "s"
       + "　写入：" + humanSize(result.copiedBytes)
+      + (num(result.upgradedCount) > 0
+        ? "　jar 版本升级：" + num(result.upgradedCount) + " 个（计入修改）" : "")
       + (num(result.lineEndingIgnoredCount) > 0
         ? "　仅行分隔符不同已忽略：" + num(result.lineEndingIgnoredCount) + " 个" : "")
       + (num(result.classNoiseIgnoredCount) > 0
@@ -344,7 +350,7 @@
   // 把差异列表按相对路径聚成目录树：{ name, path, dirs: {}, files: [], count }
   function buildTree(items) {
     var root = { name: "", path: "", dirs: {}, files: [], count: 0 };
-    items.forEach(function (change) {
+    items.forEach(function (change, index) {
       var parts = String(change.path || "").split("/").filter(function (part) { return part !== ""; });
       var node = root;
       node.count++;
@@ -356,7 +362,7 @@
         node = node.dirs[name];
         node.count++;
       }
-      node.files.push({ name: parts.length ? parts[parts.length - 1] : change.path, change: change });
+      node.files.push({ name: parts.length ? parts[parts.length - 1] : change.path, change: change, index: index });
     });
     return root;
   }
@@ -374,10 +380,13 @@
     node.files.sort(function (a, b) { return a.name.localeCompare(b.name, "zh"); }).forEach(function (item) {
       var change = item.change;
       var type = change.type;
-      var label = type === "ADDED" ? "新增" : (type === "MODIFIED" ? "修改" : "删除");
+      var label = TYPE_LABEL[type] || type;
       var size = type === "DELETED" ? humanSize(change.oldSize) : humanSize(change.newSize);
-      html += '<div class="tree-file"' + indent + '><span class="badge ' + type + '">' + label + "</span>"
-        + '<span class="name">' + escapeHtml(item.name) + '</span>'
+      var oldTag = (type === "UPGRADED" && change.oldPath)
+        ? '<span class="old-jar">原 ' + escapeHtml(change.oldPath.split("/").pop()) + "</span>" : "";
+      html += '<div class="tree-file" data-i="' + item.index + '"' + indent + '>'
+        + '<span class="badge ' + type + '">' + label + "</span>"
+        + '<span class="name">' + escapeHtml(item.name) + "</span>" + oldTag
         + '<span class="num">' + size + "</span></div>";
     });
     return html;
@@ -402,12 +411,101 @@
 
     var limit = 1000;
     var shown = items.slice(0, limit);
+    state.popItems = shown;
+    hideDiffPop();
     var tree = buildTree(shown);
     var more = items.length > limit
       ? '<div class="empty">仅展示前 ' + limit + " 条，共 " + items.length + " 条</div>" : "";
 
     container.innerHTML = '<div class="tree"><div class="tree-head"><span>目录 / 文件（点击目录可展开收起）</span>'
       + "<span>大小</span></div>" + renderTreeNode(tree, 0) + "</div>" + more;
+  }
+
+  // ---------------- 单个文件的差异信息浮层（点击文件树里的某一行）
+  function jarVersionOf(name) {
+    var stem = String(name || "").replace(/\.jar$/i, "");
+    var parts = stem.split("-");
+    for (var i = parts.length - 1; i >= 1; i--) {
+      if (/^[0-9]/.test(parts[i])) { return parts.slice(i).join("-"); }
+    }
+    return "";
+  }
+
+  function sizeCompareText(change) {
+    if (change.type === "ADDED") { return "新增 " + humanSize(change.newSize); }
+    if (change.type === "DELETED") { return "删除前 " + humanSize(change.oldSize); }
+    var oldSize = num(change.oldSize), newSize = num(change.newSize), delta = newSize - oldSize;
+    var sign = delta > 0 ? "+" : (delta < 0 ? "-" : "");
+    var pct = oldSize > 0
+      ? "，" + (delta > 0 ? "+" : "") + (delta * 100 / oldSize).toFixed(1) + "%" : "";
+    return humanSize(oldSize) + " → " + humanSize(newSize)
+      + "（" + sign + humanSize(Math.abs(delta)) + pct + "）";
+  }
+
+  function diffRow(key, value, mono) {
+    return '<div class="diff-row"><span class="k">' + key + '</span><span class="v'
+      + (mono ? " mono" : "") + '">' + escapeHtml(value) + "</span></div>";
+  }
+
+  function hintOf(type) {
+    if (type === "ADDED") { return "新版本新增的文件，补丁里会包含它。"; }
+    if (type === "DELETED") { return "新版本已删除的文件：只在清单里列出，补丁不会把它从旧版本删掉，需要人工确认是否清理。"; }
+    if (type === "UPGRADED") { return "同一目录下同一 artifact 的 jar 被新版本取代，按「修改」处理：补丁里放的是新版本 jar，不算新增也不算删除。"; }
+    return "两版内容不同，按修改处理：补丁里放的是新版本文件。";
+  }
+
+  function showDiffPop(index, anchor) {
+    var change = state.popItems[index];
+    if (!change) { return; }
+    var pop = $("diffPop");
+    if (state.popIndex === index && pop.classList.contains("show")) {
+      hideDiffPop();
+      return;
+    }
+    state.popIndex = index;
+    var type = change.type;
+    $("diffPopBadge").className = "badge " + type;
+    $("diffPopBadge").textContent = TYPE_LABEL[type] || type;
+    $("diffPopTitle").textContent = String(change.path || "").split("/").pop();
+
+    var rows = [];
+    if (type === "UPGRADED") {
+      var from = String(change.oldPath || "").split("/").pop();
+      var to = String(change.path || "").split("/").pop();
+      rows.push(diffRow("升级", from + "  →  " + to));
+      var vFrom = jarVersionOf(from), vTo = jarVersionOf(to);
+      if (vFrom || vTo) { rows.push(diffRow("版本", vFrom + "  →  " + vTo)); }
+    }
+    rows.push(diffRow("路径", change.path));
+    if (type === "UPGRADED" && change.oldPath) { rows.push(diffRow("旧路径", change.oldPath)); }
+    rows.push(diffRow("大小", sizeCompareText(change)));
+    rows.push(diffRow(type === "ADDED" ? "旧 SHA-256" : "旧 SHA-256",
+      change.oldHash || "—", true));
+    rows.push(diffRow("新 SHA-256", change.newHash || "—", true));
+    if (change.oldHash && change.newHash) {
+      rows.push(diffRow("哈希是否相同", change.oldHash === change.newHash ? "相同" : "不同"));
+    }
+    rows.push('<p class="diff-note">' + escapeHtml(hintOf(type)) + "</p>");
+    $("diffPopBody").innerHTML = rows.join("");
+
+    pop.classList.add("show");
+    var rect = anchor.getBoundingClientRect();
+    var popRect = pop.getBoundingClientRect();
+    var left = rect.left;
+    if (left + popRect.width > window.innerWidth - 12) { left = window.innerWidth - popRect.width - 12; }
+    if (left < 12) { left = 12; }
+    var top = rect.bottom + 8;
+    if (top + popRect.height > window.innerHeight - 12) {
+      top = Math.max(12, rect.top - popRect.height - 8);
+    }
+    pop.style.left = left + "px";
+    pop.style.top = top + "px";
+  }
+
+  function hideDiffPop() {
+    var pop = $("diffPop");
+    if (pop) { pop.classList.remove("show"); }
+    state.popIndex = -1;
   }
 
   function setAllCollapsed(collapsed) {
@@ -527,10 +625,13 @@
     var summary = state.limitSummary;
     if (!summary) { toast("没有可展示的差异统计", true); return; }
     $("summarySub").textContent = "本次未生成补丁：需写入补丁的文件 " + num(summary.patchFileCount)
-      + " 个（新增 " + num(summary.addedCount) + " + 修改 " + num(summary.modifiedCount) + "）";
+      + " 个（新增 " + num(summary.addedCount) + " + 修改 " + num(summary.modifiedCount)
+      + (num(summary.upgradedCount) > 0 ? "，其中 jar 版本升级 " + num(summary.upgradedCount) + " 个" : "")
+      + "）";
     var tiles = [
       { k: "新增文件", v: num(summary.addedCount), cls: "add" },
       { k: "修改文件", v: num(summary.modifiedCount), cls: "mod" },
+      { k: "其中版本升级", v: num(summary.upgradedCount), cls: "up" },
       { k: "删除文件", v: num(summary.deletedCount), cls: "del" },
       { k: "未变化", v: num(summary.unchangedCount), cls: "" },
       { k: "新版本文件总数", v: num(summary.newFileCount), cls: "" },
@@ -571,9 +672,16 @@
     $("filter").oninput = renderList;
     $("btnExpandAll").onclick = function () { setAllCollapsed(false); };
     $("btnCollapseAll").onclick = function () { setAllCollapsed(true); };
-    // 点击目录行展开 / 收起它下面的内容
+    // 点击文件行 → 浮出这条差异的详细信息；点击目录行 → 展开 / 收起
     $("filelist").addEventListener("click", function (e) {
-      var dir = e.target && e.target.closest ? e.target.closest(".tree-dir") : null;
+      if (!e.target || !e.target.closest) { return; }
+      var fileRow = e.target.closest(".tree-file");
+      if (fileRow) {
+        var index = Number(fileRow.getAttribute("data-i"));
+        if (!isNaN(index)) { showDiffPop(index, fileRow); }
+        return;
+      }
+      var dir = e.target.closest(".tree-dir");
       if (!dir) { return; }
       var children = dir.nextElementSibling;
       dir.classList.toggle("collapsed");
@@ -581,6 +689,17 @@
         children.classList.toggle("collapsed");
       }
     });
+    // 点空白、按 Esc、滚动页面都关掉浮层
+    document.addEventListener("click", function (e) {
+      if (!e.target || !e.target.closest) { return; }
+      if (e.target.closest(".diff-pop") || e.target.closest(".tree-file")) { return; }
+      hideDiffPop();
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") { hideDiffPop(); }
+    });
+    window.addEventListener("scroll", hideDiffPop, true);
+    $("diffPopClose").onclick = hideDiffPop;
     $("oldPath").oninput = updateNamePlaceholder;
     updateNamePlaceholder();
 

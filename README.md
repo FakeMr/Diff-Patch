@@ -168,6 +168,45 @@ java -jar target\diff-patch.jar          # 启动，浏览器打开 http://local
   本次忽略了多少个会显示在结果行（「仅行分隔符不同已忽略：N 个」）和 `patch-manifest.txt` 里；这些文件按「未变化」统计。
   不想要这个行为就把 `diff-patch.ignore-line-endings` 设为 `false`。
 - 新版本有、旧版本没有 → 新增；两版都有但内容不同 → 修改；旧版本有、新版本没有 → 删除（**只记清单，不进补丁**）。
+- 同一目录下同一个 artifact 的旧 jar 换成新版本 jar（如 `fastjson-1.2.83.jar` → `fastjson-2.0.62.jar`）→ **版本升级**，
+  计入「修改」，补丁里放新 jar，不算新增也不算删除（详见下一节）。
+
+### jar 包版本升级识别
+
+打包发版最常见的变化就是 `WEB-INF/lib` 下一批 jar 换了版本号（`spring-core-4.3.29.RELEASE.jar` → `spring-core-5.3.39.jar`）。
+如果只按路径比，这种变化会被拆成「旧 jar 删除 + 新 jar 新增」，清单看着像整个依赖树都换了。现在的处理是：
+
+- **判定条件**：同一目录 + 同一 artifact 基名 + 同一分类器，只有版本段不同。版本段从「最后一个以数字开头的 `-` 分段」开始算，
+  所以 `spring-expression-4.3.29.RELEASE`（版本 `4.3.29.RELEASE`）、`bcprov-jdk15on-1.69`（版本 `1.69`）都能正确切开。
+- **分类结果**：命中就记成 `版本升级（UPGRADED）`，统计上进「修改文件」，另外单列「其中版本升级」；
+  补丁里放的是**新版本 jar**，旧 jar 不会进补丁。
+- `sources` / `javadoc` / `tests` / `test-sources` 分类器不跟主包配对，避免把 `xxx-1.0-sources.jar` 当成 `xxx-1.0.jar` 的升级。
+- artifact 名不同（`bcprov-jdk15on-1.69` vs `bcprov-jdk15to18-1.87`）不配对，仍按新增 + 删除处理。
+
+`cirs.war` → `newcirs.war` 实测：53 组 jar 被识别成版本升级（`fastjson-1.2.83 → 2.0.62`、`guava-20.0 → 32.1.3-jre`、
+`spring-* 4.3.29.RELEASE → 5.3.39`、`lombok-1.18.8 → 1.18.48` 等），
+统计从「新增 68 / 修改 25 / 删除 55」变成「**新增 15 / 修改 78（其中版本升级 53）/ 删除 2**」，补丁文件数仍是 93 个、zip 大小不变。
+`patch-manifest.txt` 里写作：
+
+```text
+[版本升级] WEB-INF/lib/aspectjweaver-1.9.24.jar  (2189785 bytes)  ← WEB-INF/lib/aspectjweaver-1.8.13.jar (1930381 bytes)
+```
+
+### 点单个文件看差异详情
+
+在「差异明细」里点任意一个文件行，会贴着这一行浮出一张小卡片，给出这条差异的细节：
+
+- 类型（新增 / 修改 / 版本升级）与完整路径；版本升级的还会多出「升级」「版本」「旧路径」三行；
+- **新旧大小对比**，例如 `656 KB → 194 KB（-462 KB，-70.4%）`；
+- **新旧 SHA-256 哈希**，以及「哈希是否相同」。
+
+浮层超出窗口时会翻到另一侧；再点同一个文件、点旁边空白、按 Esc 或滚动列表都会收起。
+
+![点文件弹出的差异详情](docs/file-diff-pop.png)
+
+深色模式下同样是深色卡片：
+
+![深色模式下的差异详情](docs/file-diff-pop-dark.png)
 
 ### class 编译差异（`ignore-class-compile-noise`）
 
@@ -184,8 +223,8 @@ java -jar target\diff-patch.jar          # 启动，浏览器打开 http://local
 
 > `LocalVariableTable` 的名字不能忽略：没有编译 `-parameters` 的类，Spring 会用局部变量表推断方法参数名（`@RequestParam` / `PathVariable` 绑定、MyBatis 参数名）。
 
-实际效果（`cirs.war` → `newcirs.war`，同一对包）：开关关闭时修改 32 个（共 103 个差异，超过 100 上限被拦下）；
-打开后修改 25 个、`class 编译差异已忽略 7 个`，共 96 个，正常生成补丁。被忽略的 7 个里有
+实际效果（`cirs.war` → `newcirs.war`，同一对包）：开关关闭时这 7 个 class 会被算成修改，差异总数从 95 个涨到 102 个，
+超过默认上限 100 被拦下；打开后按「未变化」处理，正常生成补丁。被忽略的 7 个里有
 `DataExportExcelController.class`（只多了 `@lombok.Generated`）、`AacSummaryController.class` 等；
 而 `ReportController.class` 字节码真有 13 行指令差异，依然进补丁。
 - 格式校验：新旧两个来源必须是同一种格式（文件夹 / 压缩包），混用会被拒绝并提示「目前仅支持同格式文件」；
@@ -195,7 +234,8 @@ java -jar target\diff-patch.jar          # 启动，浏览器打开 http://local
   点目录可以展开 / 收起，页面还提供「展开全部 / 收起全部」，按路径过滤后仍保留层级。
 
 ![差异明细树](docs/file-tree.png)
-- 提示：`WEB-INF/lib` 下的 jar 只要内容有任何变化就会整包进补丁（不做 jar 内 class 级别的细粒度 diff）。
+- 提示：`WEB-INF/lib` 下的 jar 只要内容有任何变化就会整包进补丁（不做 jar 内 class 级别的细粒度 diff），
+  版本号没变按「修改」、版本号变了按「版本升级」，补丁里都是整包替换。
   若需要「只替换 jar 里变动的 class」，后期可以再扩展一个 jar-in-war 比对模式。
 
 ## 可配置项（application.yml）
@@ -241,7 +281,7 @@ diff-patch:
 | GET | `/api/patch/env` | 运行环境（是否支持系统选择框、默认输出目录） |
 | GET | `/api/path/pick?type=dir\|file&ext=war` | 服务端弹出系统选择框，返回绝对路径（用户取消返回 `cancelled=true`） |
 | POST | `/api/patch/generate` | 提交任务，body: `{newPath, oldPath, outputDir, patchName}`，返回 `taskId` |
-| GET | `/api/patch/tasks/{id}` | 任务进度 / 结果 |
+| GET | `/api/patch/tasks/{id}` | 任务进度 / 结果（`state`=PENDING/RUNNING/SUCCESS/FAILED、`phase`、`result`；`result` 里有 `addedCount` / `modifiedCount` / `upgradedCount` / `deletedCount` / `unchangedCount` 与 `changes`，每条 `change` 的 `type` 为 `ADDED` / `MODIFIED` / `UPGRADED` / `DELETED`，并带 `size` / `oldSize` / `newSize` / `hash` / `oldHash` / `newHash` / `oldPath`） |
 | GET | `/api/patch/tasks/{id}/download` | 下载补丁 zip |
 | POST | `/api/patch/tasks/{id}/open` | 在资源管理器中打开补丁目录（`target`: `patchDir` / `zip`） |
 | GET | `/api/settings` | 读取设置（当前值 + 各项的配置默认值：`ignoreLineEndings` / `defaultIgnoreLineEndings` / `manifestEnabled` / `defaultManifestEnabled` / `ignoreClassCompileNoise` / `defaultIgnoreClassCompileNoise` / `pickerMode` / `defaultPickerMode` / `textExtensions` / `defaultTextExtensions`；另有只读的 `maxPatchFiles` 便于页面展示「当前上限」，改不了） |
@@ -259,7 +299,7 @@ src/main/java/net/transino/diffpatch
 ├── config/SettingsService.java        页面设置持久化（5 项，默认值取自 application.yml；最大补丁数量只认 yml）
 ├── domain/                            请求、结果、差异记录、差异统计、任务状态
 ├── service
-│   ├── PatchGenerator.java            核心：扫描 → 比对 → 写入补丁目录 → 打 zip + 清单
+│   ├── PatchGenerator.java            核心：扫描 → 比对 → jar 版本升级配对 → 算新旧哈希 → 写入补丁目录 → 打 zip + 清单
 │   ├── PatchTaskService.java          异步任务、进度、临时目录清理
 │   ├── PatchLimitExceededException.java 超过最大补丁文件数量（携带差异统计）
 │   ├── DesktopService.java            系统文件夹 / 文件选择框、打开资源管理器
