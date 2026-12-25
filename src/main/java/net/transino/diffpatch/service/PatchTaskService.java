@@ -58,8 +58,12 @@ public class PatchTaskService {
     }
 
     public TaskInfo submit(PatchRequest request) {
-        // 提交前先做轻量校验：两个来源格式必须一致，避免进了队列才失败
-        sourceResolver.ensureSameFormat(request.getNewPath(), request.getOldPath());
+        // 提交前先做轻量校验：两边第一层目录 / 文件至少要有重合，避免把不相干的工程排进队列
+        try {
+            sourceResolver.ensureSameTopLevel(request.getNewPath(), request.getOldPath());
+        } catch (IOException e) {
+            throw new IllegalArgumentException("读取来源失败: " + e.getMessage(), e);
+        }
 
         String id = UUID.randomUUID().toString().replace("-", "").substring(0, 16);
         TaskInfo task = new TaskInfo();

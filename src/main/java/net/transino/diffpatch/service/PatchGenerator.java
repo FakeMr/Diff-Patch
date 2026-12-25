@@ -115,8 +115,8 @@ public class PatchGenerator {
         progress.update("SCAN", 0, 0, "解析旧版本来源");
         ResolvedSource older = sourceResolver.resolve(request.getOldPath(), oldWorkDir);
 
-        // 校验：新旧两个来源必须是同一种格式（同为文件夹，或同为 war / zip / jar 包）
-        sourceResolver.ensureSameFormat(newer, older);
+        // 校验：两边第一层目录 / 文件完全不相同 → 直接终止，避免把两个不相干的工程硬比
+        sourceResolver.ensureSameTopLevel(newer.getRoot(), older.getRoot());
 
         progress.update("SCAN", 0, 0, "扫描新版本文件");
         Map<String, Path> newFiles = scan(newer.getRoot());

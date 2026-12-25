@@ -212,25 +212,82 @@ class PatchGeneratorTest {
     }
 
     @Test
-    void shouldRejectMixedFormats() throws IOException {
-        Path warFile = tempDir.resolve("app-2.0.0.war");
+    void shouldCompareWarWithFolderWhenTopLevelMatches() throws IOException {
+        // 新版本是 war 包、旧版本是文件夹：顶层都有 WEB-INF，应正常比对（压缩包先解压）
+        Path newWar = tempDir.resolve("mixed-new-2.0.0.war");
         Map<String, String> entries = new TreeMap<String, String>();
         entries.put("WEB-INF/classes/com/demo/Service.class", "v2");
-        createWar(warFile, entries);
+        entries.put("WEB-INF/web.xml", "same");
+        createWar(newWar, entries);
 
-        Path oldDir = tempDir.resolve("old-webapp");
+        Path oldDir = tempDir.resolve("mixed-old-webapp");
         write(oldDir.resolve("WEB-INF/classes/com/demo/Service.class"), "v1");
+        write(oldDir.resolve("WEB-INF/web.xml"), "same");
+        Files.createDirectories(tempDir.resolve("mixed-out"));
 
         PatchRequest request = new PatchRequest();
-        request.setNewPath(warFile.toString());
+        request.setNewPath(newWar.toString());
         request.setOldPath(oldDir.toString());
         request.setOutputDir(tempDir.resolve("mixed-out").toString());
 
-        assertThatThrownBy(() -> patchGenerator.generate(request, tempDir.resolve("work3"),
+        PatchResult result = patchGenerator.generate(request, tempDir.resolve("work-mixed"),
+                (phase, current, total, message) -> { });
+
+        assertThat(result.getModifiedCount()).isEqualTo(1);
+        assertThat(result.getAddedCount()).isZero();
+        assertThat(result.getDeletedCount()).isZero();
+        assertThat(result.getChanges()).hasSize(1);
+        assertThat(result.getChanges().get(0).getPath())
+                .isEqualTo("WEB-INF/classes/com/demo/Service.class");
+    }
+
+    @Test
+    void shouldCompareZipWithWar() throws IOException {
+        // 两个压缩包后缀不同（zip 对 war）也照常按解压后的内容比
+        Path newZip = tempDir.resolve("zip-new.zip");
+        Map<String, String> newEntries = new TreeMap<String, String>();
+        newEntries.put("WEB-INF/lib/demo-1.2.0.jar", "v2");
+        createWar(newZip, newEntries);
+
+        Path oldWar = tempDir.resolve("war-old.war");
+        Map<String, String> oldEntries = new TreeMap<String, String>();
+        oldEntries.put("WEB-INF/lib/demo-1.0.0.jar", "v1");
+        createWar(oldWar, oldEntries);
+        Files.createDirectories(tempDir.resolve("zip-mixed-out"));
+
+        PatchRequest request = new PatchRequest();
+        request.setNewPath(newZip.toString());
+        request.setOldPath(oldWar.toString());
+        request.setOutputDir(tempDir.resolve("zip-mixed-out").toString());
+
+        PatchResult result = patchGenerator.generate(request, tempDir.resolve("work-zip-mixed"),
+                (phase, current, total, message) -> { });
+
+        assertThat(result.getUpgradedCount()).isEqualTo(1);
+        assertThat(result.getModifiedCount()).isEqualTo(1);
+        assertThat(result.getAddedCount()).isZero();
+        assertThat(result.getDeletedCount()).isZero();
+    }
+
+    @Test
+    void shouldRejectWhenTopLevelTotallyDifferent() throws IOException {
+        // 新版本多选了一层目录（顶层只有 app-v2），旧版本顶层是 WEB-INF → 第一层完全不同，直接终止
+        Path newDir = tempDir.resolve("toplevel-new");
+        Path oldDir = tempDir.resolve("toplevel-old/legacy-v1");
+        write(newDir.resolve("app-v2/WEB-INF/web.xml"), "new");
+        write(oldDir.resolve("WEB-INF/web.xml"), "old");
+        Files.createDirectories(tempDir.resolve("toplevel-out"));
+
+        PatchRequest request = new PatchRequest();
+        request.setNewPath(newDir.toString());
+        request.setOldPath(oldDir.toString());
+        request.setOutputDir(tempDir.resolve("toplevel-out").toString());
+
+        assertThatThrownBy(() -> patchGenerator.generate(request, tempDir.resolve("work-toplevel"),
                 (phase, current, total, message) -> { }))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("格式不同")
-                .hasMessageContaining("仅支持同格式文件");
+                .hasMessageContaining("第一层")
+                .hasMessageContaining("已终止比对");
     }
 
     @Test

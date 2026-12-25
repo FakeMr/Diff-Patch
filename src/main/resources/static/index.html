@@ -42,7 +42,7 @@
 
   <div class="card">
     <h2>1. 选择要比对的两个版本</h2>
-    <p class="hint">支持文件夹（已部署的目录 / 解压后的工程），也支持 war、zip、jar 包（会自动解压后比对内部结构）；<b>新旧两个版本必须是同一种格式</b>，不支持文件夹和 war 包混比</p>
+    <p class="hint">支持文件夹（已部署的目录 / 解压后的工程），也支持 war、zip、jar 包（会自动解压后比对内部结构）；<b>两边可以是不同形式</b>（如文件夹对 war 包、zip 对文件夹），压缩包会先解压再比；但两边第一层目录 / 文件完全不相同时会直接终止，提示你检查来源</p>
     <p class="hint" id="pickerModeHint"></p>
 
     <!-- 浏览器上传模式用的隐藏输入 -->
@@ -52,18 +52,18 @@
     <div class="row">
       <div class="label"><span class="tag">新版本</span>新版来源 <span class="req">*</span></div>
       <div class="path-line">
-        <input type="text" id="newPath" placeholder="例如 D:\release\new\app.war 或 D:\release\new\webapp">
+        <input type="text" id="newPath" placeholder="例如 D:\release\new\app.war、D:\release\new\app.zip 或 D:\release\new\webapp">
         <button class="ghost-blue" id="btnNewDir">选择文件夹</button>
-        <button class="ghost-blue" id="btnNewWar">选择 war 包</button>
+        <button class="ghost-blue" id="btnNewWar">选择文件</button>
       </div>
     </div>
 
     <div class="row">
       <div class="label"><span class="tag old">旧版本</span>旧版来源 <span class="req">*</span></div>
       <div class="path-line">
-        <input type="text" id="oldPath" placeholder="例如 D:\deploy\current\webapp 或 D:\release\old\app.war">
+        <input type="text" id="oldPath" placeholder="例如 D:\deploy\current\webapp 或 D:\release\old\app.war、D:\release\old\app.zip">
         <button class="ghost-blue" id="btnOldDir">选择文件夹</button>
-        <button class="ghost-blue" id="btnOldWar">选择 war 包</button>
+        <button class="ghost-blue" id="btnOldWar">选择文件</button>
       </div>
     </div>
 
@@ -142,7 +142,7 @@
 
     <p class="note">
       <strong>怎么发布：</strong>把补丁目录里的内容，按原结构覆盖到旧版本的部署目录（或解压后覆盖进 war 包再重新打包）即可。<br>
-      <strong>提示：</strong>对比的是 war 包时，程序比对的是解压后的内部结构，所以补丁里的路径形如 <code>WEB-INF/classes/…</code>、<code>WEB-INF/lib/…</code>。
+      <strong>提示：</strong>对比的是压缩包（war / zip / jar）时，程序比对的是解压后的内部结构，所以补丁里的路径形如 <code>WEB-INF/classes/…</code>、<code>WEB-INF/lib/…</code>。
     </p>
   </div>
 
@@ -163,14 +163,14 @@
         <input type="radio" name="pickerMode" value="local">
         <span class="radio-text">
           <span class="radio-title">本机对比</span>
-          <span class="radio-desc">在本机弹系统对话框直接选文件夹或 war 包，不上传文件；工具跑在自己电脑上时最快（默认）</span>
+          <span class="radio-desc">在本机弹系统对话框直接选文件夹或压缩包，不上传文件；工具跑在自己电脑上时最快（默认）</span>
         </span>
       </label>
       <label class="radio-item">
         <input type="radio" name="pickerMode" value="browser">
         <span class="radio-text">
           <span class="radio-title">服务器对比</span>
-          <span class="radio-desc">在浏览器里选文件夹或 war 包，上传到服务器再比对；部署在远端 / 没有桌面的服务器上时用这个</span>
+          <span class="radio-desc">在浏览器里选文件夹或压缩包，上传到服务器再比对；部署在远端 / 没有桌面的服务器上时用这个</span>
         </span>
       </label>
     </div>

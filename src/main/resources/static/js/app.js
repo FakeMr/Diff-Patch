@@ -21,7 +21,7 @@
     el.textContent = message || "";
     el.className = "toast show" + (isError ? " err" : "");
     clearTimeout(el._t);
-    el._t = setTimeout(function () { el.className = "toast"; }, 3200);
+    el._t = setTimeout(function () { el.className = "toast"; }, 4000);
   }
 
   function showError(message) {
@@ -80,16 +80,16 @@
   function applyPickerMode() {
     var browser = isBrowserMode();
     $("btnNewDir").textContent = browser ? "上传文件夹" : "选择文件夹";
-    $("btnNewWar").textContent = browser ? "上传 war 包" : "选择 war 包";
+    $("btnNewWar").textContent = browser ? "上传文件" : "选择文件";
     $("btnOldDir").textContent = browser ? "上传文件夹" : "选择文件夹";
-    $("btnOldWar").textContent = browser ? "上传 war 包" : "选择 war 包";
+    $("btnOldWar").textContent = browser ? "上传文件" : "选择文件";
     $("btnOutDir").textContent = "选择目录";
     $("btnOutDir").disabled = browser || state.pickerUnavailable === true;
     $("outputDir").placeholder = browser
       ? "留空则输出到服务器上上传文件所在目录，也可手填服务器上的绝对路径"
       : "留空默认与新版本同目录，例如 D:\\release\\patches";
     $("pickerModeHint").innerHTML = browser
-      ? "当前对比模式：<b>服务器对比</b> —— 在浏览器里选文件夹或 war 包，上传到服务器（jar 所在目录下的 uploads）再比对；可在设置里切换"
+      ? "当前对比模式：<b>服务器对比</b> —— 在浏览器里选文件夹或压缩包，上传到服务器（jar 所在目录下的 uploads）再比对；可在设置里切换"
       : "当前对比模式：<b>本机对比</b> —— 直接选本机真实路径，不上传文件（工具跑在自己电脑上时最快）；可在设置里切换";
   }
 
@@ -214,18 +214,8 @@
     var outputDir = $("outputDir").value.trim();
     if (!outputDir && !isBrowserMode()) { toast("请选择或填写输出目录", true); return; }
 
-    // 前端先做一次格式一致性校验：文件夹 与 war/zip/jar 包不能混比
-    var archivePattern = /\.(war|zip|jar)$/i;
-    var newIsArchive = archivePattern.test(newPath);
-    var oldIsArchive = archivePattern.test(oldPath);
-    if (newIsArchive !== oldIsArchive) {
-      var formatMsg = "两个来源的格式不同（新版本：" + (newIsArchive ? "压缩包" : "文件夹")
-        + "，旧版本：" + (oldIsArchive ? "压缩包" : "文件夹")
-        + "），目前仅支持同格式文件：同为文件夹，或同为 war / zip / jar 包";
-      showError(formatMsg);
-      toast("目前仅支持同格式文件", true);
-      return;
-    }
+    // 格式不再限制：文件夹 / war / zip / jar 可以任意组合（压缩包由服务端解压后比对）；
+    // 两边第一层目录 / 文件完全不同时，服务端会在提交阶段直接拒绝并给出提示。
 
     showError("");
     $("detailLine").className = "detail-line";
@@ -551,7 +541,7 @@
     setPickerModeRadio(settings.pickerMode || "local");
     $("pickerModeTip").textContent = "application.yml 默认：" + (settings.defaultPickerMode === "browser"
       ? "服务器对比" : "本机对比")
-      + "；本机对比直接选本机真实路径（不上传、最快）；服务器对比是页面把文件夹 / war 包上传到服务器（jar 所在目录下的 uploads）后比对，上传目录启动时会清理超过 24 小时的内容";
+      + "；本机对比直接选本机真实路径（不上传、最快）；服务器对比是页面把文件夹 / 压缩包上传到服务器（jar 所在目录下的 uploads）后比对，上传目录启动时会清理超过 24 小时的内容";
     $("textExt").value = (settings.textExtensions || []).join(", ");
     $("textExtTip").textContent = defaults.length
       ? "默认列表来自 application.yml（共 " + defaults.length + " 项）：" + defaults.join("、")
@@ -674,9 +664,9 @@
   // ---------------- 初始化
   function init() {
     $("btnNewDir").onclick = function () { chooseSource("dir", "", "newPath", this, "选择新版本文件夹"); };
-    $("btnNewWar").onclick = function () { chooseSource("file", "war", "newPath", this, "选择新版本 war 包"); };
+    $("btnNewWar").onclick = function () { chooseSource("file", "war,zip,jar", "newPath", this, "选择新版本文件（war / zip / jar）"); };
     $("btnOldDir").onclick = function () { chooseSource("dir", "", "oldPath", this, "选择旧版本文件夹"); };
-    $("btnOldWar").onclick = function () { chooseSource("file", "war", "oldPath", this, "选择旧版本 war 包"); };
+    $("btnOldWar").onclick = function () { chooseSource("file", "war,zip,jar", "oldPath", this, "选择旧版本文件（war / zip / jar）"); };
     $("btnOutDir").onclick = function () { pick("dir", "", "outputDir", this, "选择补丁输出目录"); };
     $("btnGenerate").onclick = generate;
     $("btnOpenDir").onclick = function () { openTask("patchDir"); };

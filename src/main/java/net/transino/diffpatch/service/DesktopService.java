@@ -92,8 +92,20 @@ public class DesktopService {
                         chooser.setFileSelectionMode(JFileChooser.FILES_ONLY);
                         chooser.setAcceptAllFileFilterUsed(true);
                         if (extension != null && !extension.trim().isEmpty()) {
+                            // 支持一次给多个后缀（逗号或空格分隔），例如 war,zip,jar
+                            String[] extensions = extension.trim().split("[,\\s]+");
+                            StringBuilder label = new StringBuilder();
+                            for (String item : extensions) {
+                                if (item.trim().isEmpty()) {
+                                    continue;
+                                }
+                                if (label.length() > 0) {
+                                    label.append(", ");
+                                }
+                                label.append('*').append('.').append(item.trim());
+                            }
                             chooser.setFileFilter(new FileNameExtensionFilter(
-                                    extension + " 文件 (*." + extension + ")", extension));
+                                    "支持的文件 (" + label + ")", extensions));
                         }
                     }
                     int option = chooser.showDialog(null, "选择");
