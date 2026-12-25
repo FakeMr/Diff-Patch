@@ -1,6 +1,5 @@
 package net.transino.diffpatch.web;
 
-import net.transino.diffpatch.config.ExpiryGuard;
 import net.transino.diffpatch.domain.PatchRequest;
 import net.transino.diffpatch.domain.PatchResult;
 import net.transino.diffpatch.domain.TaskInfo;
@@ -42,22 +41,15 @@ public class PatchController {
 
     private final DesktopService desktopService;
 
-    private final ExpiryGuard expiryGuard;
-
-    public PatchController(PatchTaskService taskService, DesktopService desktopService, ExpiryGuard expiryGuard) {
+    public PatchController(PatchTaskService taskService, DesktopService desktopService) {
         this.taskService = taskService;
         this.desktopService = desktopService;
-        this.expiryGuard = expiryGuard;
     }
 
     /** 提交生成任务，立即返回 taskId，页面轮询进度 */
     @PostMapping("/generate")
     public ApiResponse<Map<String, Object>> generate(@Validated @RequestBody PatchRequest request) {
         Map<String, Object> data = new LinkedHashMap<String, Object>();
-        if (expiryGuard.isExpired()) {
-            log.warn("拒绝生成补丁：{}", ExpiryGuard.EXPIRED_TEXT);
-            return ApiResponse.fail(expiryGuard.getExpiredMessage());
-        }
         try {
             TaskInfo task = taskService.submit(request);
             data.put("taskId", task.getId());
@@ -127,10 +119,6 @@ public class PatchController {
         data.put("javaVersion", System.getProperty("java.version"));
         Path defaultOutput = Paths.get(System.getProperty("user.home", "."), "diff-patch", "patches");
         data.put("defaultOutputDir", defaultOutput.toAbsolutePath().toString());
-        // 有效期：页面据此在顶部提示「该版本已经过期，请使用新版本」并禁用生成按钮
-        data.put("expired", expiryGuard.isExpired());
-        data.put("expireDate", expiryGuard.getExpireDateText());
-        data.put("expiredMessage", expiryGuard.getExpiredMessage());
         return ApiResponse.ok(data);
     }
 

@@ -20,12 +20,6 @@
     min-height: 100vh;
   }
   .wrap { max-width: 1080px; margin: 0 auto; padding: 40px 24px 64px; }
-  /* 版本过期提示条（有效期由 application.yml 的 diff-patch.expire-date 控制） */
-  .expired-bar {
-    margin-bottom: 18px; padding: 12px 16px; border-radius: 12px;
-    border: 1px solid #f3b4b4; background: #fdecec; color: #a12020;
-    font-size: 13.5px; font-weight: 600; line-height: 1.6;
-  }
   header { margin-bottom: 26px; }
   .header-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
   .settings-btn {
@@ -375,7 +369,6 @@
   body.dark .err-box { border-color: #5a2a2a; background: #2b1717; color: #ffb4b4; }
   body.dark .toast { background: #e7ecf7; color: #0e131f; }
   body.dark .toast.err { background: #b91c1c; color: #fff; }
-  body.dark .expired-bar { border-color: #6d2b2b; background: #331a1a; color: #ff9d9d; }
 
   @media (max-width: 720px) {
     .wrap { padding: 24px 14px 48px; }

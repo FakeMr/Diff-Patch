@@ -73,24 +73,6 @@
     return "local";
   }
 
-  // 版本过期：顶部红条提示 + 禁用所有选路径和生成按钮（后端接口同样会拒绝）
-  function applyExpiry() {
-    var env = state.env || {};
-    if (!env.expired) {
-      return;
-    }
-    var bar = $("expiredBar");
-    if (bar) {
-      bar.textContent = env.expiredMessage
-        || ("该版本已经过期，请使用新版本（有效期至 " + (env.expireDate || "-") + "）");
-      bar.style.display = "block";
-    }
-    ["btnNewDir", "btnNewWar", "btnOldDir", "btnOldWar", "btnOutDir", "btnGenerate"].forEach(function (id) {
-      if ($(id)) { $(id).disabled = true; }
-    });
-    toast((env.expiredMessage || "该版本已经过期，请使用新版本"), true);
-  }
-
   // 按当前模式调整按钮文案与提示
   function applyPickerMode() {
     var browser = isBrowserMode();
@@ -219,11 +201,6 @@
 
   // ---------------- 生成
   function generate() {
-    // 版本有效期：后端在 /api/patch/env 里给出，页面上先拦一层，避免白跑一次请求
-    if (state.env && state.env.expired) {
-      toast(state.env.expiredMessage || "该版本已经过期，请使用新版本", true);
-      return;
-    }
     var newPath = $("newPath").value.trim();
     var oldPath = $("oldPath").value.trim();
     if (!newPath) { toast("请选择或填写新版本地址", true); return; }
@@ -649,7 +626,6 @@
     fetch("api/patch/env").then(function (r) { return r.json(); }).then(function (res) {
       if (!res.ok) { return; }
       state.env = res.data || {};
-      applyExpiry();
       state.pickerUnavailable = state.env.pickerAvailable === false;
       if (state.pickerUnavailable && !isBrowserMode()) {
         ["btnNewDir", "btnNewWar", "btnOldDir", "btnOldWar", "btnOutDir"].forEach(function (id) {

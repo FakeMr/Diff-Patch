@@ -198,27 +198,6 @@ java -jar target\diff-patch.jar          # 启动，浏览器打开 http://local
 - 提示：`WEB-INF/lib` 下的 jar 只要内容有任何变化就会整包进补丁（不做 jar 内 class 级别的细粒度 diff）。
   若需要「只替换 jar 里变动的 class」，后期可以再扩展一个 jar-in-war 比对模式。
 
-## 版本有效期（expire-date）
-
-`application.yml` 里有一个 `expire-date`，超过这个日期这份代码就不能再干活了。**启动和每次使用都会检查**：
-
-- 启动时：横幅里正常显示 `本版本有效期至 2027-12-31（含当天有效）`；已过期则整行改成
-  `【版本已过期】该版本已经过期，请使用新版本（有效期至 2020-01-01）`，并额外打一条 `WARN` 日志。
-- 使用时：`/api/patch/env` 会带回 `expired / expireDate / expiredMessage`；
-  页面顶部出现红条提示、来源选择按钮和「生成补丁文件」全部置灰禁用；
-  选路径（本机对比）、上传（服务器对比）、生成补丁三个接口也会直接拒绝并返回
-  `该版本已经过期，请使用新版本（有效期至 yyyy-MM-dd）`。
-
-```yaml
-diff-patch:
-  # 版本有效期（含当天有效）；留空或写错格式 = 不做限制（只打一条告警，避免把工具锁死）
-  expire-date: "2027-12-31"
-```
-
-支持 `2027-12-31`、`2027/12/31`、以及带时间部分的写法（只取前 10 个字符按日期解析）。
-
-![过期提示](docs/expired.png)
-
 ## 可配置项（application.yml）
 
 其中 `ignore-line-endings` / `manifest-enabled` / `text-extensions` / `ignore-class-compile-noise` / `picker-mode`
@@ -235,8 +214,6 @@ diff-patch:
   settings-file: ""         # 页面「设置」的持久化文件，留空 = ~/diff-patch/settings.json
   # 最大补丁文件数量：只能在这里配（页面设置里没有这一项），超限不生成补丁
   default-max-patch-files: 100
-  # 版本有效期（含当天有效）：启动和使用都检查，过期后拒绝生成；留空/写错 = 不限制
-  expire-date: "2027-12-31"
   # 比对文本文件时忽略行分隔符差异（CRLF / LF / CR 视为相同）
   ignore-line-endings: true
   # 忽略 .class 的编译噪音（调试信息 / @lombok.Generated / 常量池顺序），默认关闭
@@ -278,8 +255,7 @@ src/main/java/net/transino/diffpatch
 ├── DiffPatchApplication.java          启动类（关闭 headless，以便弹系统对话框）
 ├── DevLauncher.java                   IDEA 开发用启动类：启动后自动打开浏览器（jar 仍以 DiffPatchApplication 为 Main-Class）
 ├── config/DiffPatchProperties.java    可配置项
-├── config/StartupReporter.java        启动横幅：打印访问地址 + 作者联系方式 + 版本有效期（过期则额外告警）
-├── config/ExpiryGuard.java            版本有效期：解析 expire-date、判断是否过期、统一过期提示语
+├── config/StartupReporter.java        启动横幅：打印访问地址 + 作者联系方式
 ├── config/SettingsService.java        页面设置持久化（5 项，默认值取自 application.yml；最大补丁数量只认 yml）
 ├── domain/                            请求、结果、差异记录、差异统计、任务状态
 ├── service

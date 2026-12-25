@@ -44,13 +44,6 @@ public class DiffPatchProperties {
     private int defaultMaxPatchFiles = 20;
 
     /**
-     * 本版本有效期（含当天），格式 yyyy-MM-dd，例如 2027-12-31。
-     * 启动和每次真正干活（选路径 / 上传 / 生成补丁）都会检查，超期就提示「该版本已经过期，请使用新版本」。
-     * 留空表示不做限制。
-     */
-    private String expireDate = "2027-12-31";
-
-    /**
      * 比对文本文件时是否忽略行分隔符差异（CRLF / LF / CR 视为相同）。
      * 默认开启：同一份代码在不同系统上重新打包，行尾常常被改成另一种，开启后这种文件不会进补丁。
      */

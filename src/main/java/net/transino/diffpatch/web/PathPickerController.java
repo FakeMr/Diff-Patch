@@ -1,6 +1,5 @@
 package net.transino.diffpatch.web;
 
-import net.transino.diffpatch.config.ExpiryGuard;
 import net.transino.diffpatch.service.DesktopService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,11 +22,8 @@ public class PathPickerController {
 
     private final DesktopService desktopService;
 
-    private final ExpiryGuard expiryGuard;
-
-    public PathPickerController(DesktopService desktopService, ExpiryGuard expiryGuard) {
+    public PathPickerController(DesktopService desktopService) {
         this.desktopService = desktopService;
-        this.expiryGuard = expiryGuard;
     }
 
     @GetMapping("/pick")
@@ -35,9 +31,6 @@ public class PathPickerController {
                                                 @RequestParam(required = false) String ext,
                                                 @RequestParam(required = false) String title) {
         Map<String, Object> data = new LinkedHashMap<String, Object>();
-        if (expiryGuard.isExpired()) {
-            return ApiResponse.fail(expiryGuard.getExpiredMessage());
-        }
         try {
             String path = "file".equalsIgnoreCase(type)
                     ? desktopService.pickFile(title, ext)

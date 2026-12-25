@@ -25,12 +25,6 @@ public class StartupReporter {
 
     private static final String LINE = "============================================================";
 
-    private final ExpiryGuard expiryGuard;
-
-    public StartupReporter(ExpiryGuard expiryGuard) {
-        this.expiryGuard = expiryGuard;
-    }
-
     @EventListener(ApplicationReadyEvent.class)
     public void printBanner(ApplicationReadyEvent event) {
         String url = accessUrl(event.getApplicationContext());
@@ -40,17 +34,9 @@ public class StartupReporter {
                 .append(LINE).append(nl)
                 .append(" Diff Patch 启动完成").append(nl)
                 .append(" 访问地址：").append(url).append(nl)
-                .append(" Diff Patch 由郏高阳开发，源码开放，免费用于非商业用途；商业使用需获得作者授权（详见 LICENSE）。生成的补丁包请先在测试环境验证，作者不承担任何责任。严禁将本工具用于任何违法行为。").append(nl);
-        if (expiryGuard.isExpired()) {
-            banner.append(" 【版本已过期】").append(expiryGuard.getExpiredMessage()).append(nl);
-        } else if (!expiryGuard.getExpireDateText().isEmpty()) {
-            banner.append(" 本版本有效期至 ").append(expiryGuard.getExpireDateText()).append("（含当天有效）").append(nl);
-        }
-        banner.append(LINE);
+                .append(" Diff Patch 由郏高阳开发，源码开放，免费用于非商业用途；商业使用需获得作者授权（详见 LICENSE）。生成的补丁包请先在测试环境验证，作者不承担任何责任。严禁将本工具用于任何违法行为。").append(nl)
+                .append(LINE);
         log.info(banner.toString());
-        if (expiryGuard.isExpired()) {
-            log.warn("启动检查：{}（有效期至 {}）", ExpiryGuard.EXPIRED_TEXT, expiryGuard.getExpireDateText());
-        }
     }
 
     /**

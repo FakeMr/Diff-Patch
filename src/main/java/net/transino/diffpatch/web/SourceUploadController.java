@@ -1,6 +1,5 @@
 package net.transino.diffpatch.web;
 
-import net.transino.diffpatch.config.ExpiryGuard;
 import net.transino.diffpatch.config.SettingsService;
 import net.transino.diffpatch.service.UploadStorageService;
 import org.slf4j.Logger;
@@ -32,13 +31,9 @@ public class SourceUploadController {
 
     private final SettingsService settingsService;
 
-    private final ExpiryGuard expiryGuard;
-
-    public SourceUploadController(UploadStorageService uploadStorageService, SettingsService settingsService,
-                                  ExpiryGuard expiryGuard) {
+    public SourceUploadController(UploadStorageService uploadStorageService, SettingsService settingsService) {
         this.uploadStorageService = uploadStorageService;
         this.settingsService = settingsService;
-        this.expiryGuard = expiryGuard;
     }
 
     /**
@@ -51,9 +46,6 @@ public class SourceUploadController {
             @RequestParam("kind") String kind,
             @RequestParam(value = "relativePaths", required = false) String[] relativePaths,
             @RequestParam(value = "files", required = false) MultipartFile[] files) {
-        if (expiryGuard.isExpired()) {
-            return ApiResponse.fail(expiryGuard.getExpiredMessage());
-        }
         if (!settingsService.isBrowserPicker()) {
             return ApiResponse.fail("当前对比模式是「本机对比」，请在设置里切换为「服务器对比」后再上传");
         }
