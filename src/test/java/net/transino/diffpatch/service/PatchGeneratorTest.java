@@ -466,6 +466,52 @@ class PatchGeneratorTest {
     }
 
     @Test
+    void shouldKeepModifiedChangesWhenDetailIsTruncated() throws IOException {
+        Path oldDir = tempDir.resolve("trunc-old");
+        Path newDir = tempDir.resolve("trunc-new");
+        Path outDir = tempDir.resolve("trunc-out");
+        Files.createDirectories(outDir);
+
+        // 旧包里的「运行时垃圾」：大量只在旧版本存在的文件，按路径排序会排在最前面
+        for (int i = 0; i < 30; i++) {
+            write(oldDir.resolve("WEB-INF/temp/junk-" + i + ".tmp"), "junk-" + i);
+        }
+        write(oldDir.resolve("WEB-INF/classes/A.class"), "v1");
+        write(oldDir.resolve("excel/模板.xlsx"), "v1");
+
+        write(newDir.resolve("WEB-INF/classes/A.class"), "v2");
+        write(newDir.resolve("excel/模板.xlsx"), "v2");
+
+        PatchRequest request = new PatchRequest();
+        request.setNewPath(newDir.toString());
+        request.setOldPath(oldDir.toString());
+        request.setOutputDir(outDir.toString());
+        request.setPatchName("trunc");
+
+        int original = properties.getMaxDetailSize();
+        properties.setMaxDetailSize(5);
+        PatchResult result;
+        try {
+            result = patchGenerator.generate(request, tempDir.resolve("work-trunc"),
+                    (phase, current, total, message) -> { });
+        } finally {
+            properties.setMaxDetailSize(original);
+        }
+
+        assertThat(result.getModifiedCount()).isEqualTo(2);
+        assertThat(result.getDeletedCount()).isEqualTo(30);
+        // 名额只有 5：两条「修改」必须全部留下，删除项只填满剩下的 3 条
+        assertThat(result.getChanges()).hasSize(5);
+        assertThat(result.isDetailTruncated()).isTrue();
+        assertThat(result.getDetailDeletedOmitted()).isEqualTo(27);
+        long keptModified = result.getChanges().stream()
+                .filter(c -> c.getType() == ChangeType.MODIFIED).count();
+        assertThat(keptModified).isEqualTo(2);
+        assertThat(result.getChanges().get(0).getPath()).isEqualTo("WEB-INF/classes/A.class");
+        assertThat(result.getChanges().get(1).getPath()).isEqualTo("excel/模板.xlsx");
+    }
+
+    @Test
     void shouldUseOldFolderNameAsDefaultPatchName() throws IOException {
         Path oldDir = tempDir.resolve("order-webapp");
         Path newDir = tempDir.resolve("new-build");

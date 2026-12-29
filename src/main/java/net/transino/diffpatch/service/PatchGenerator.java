@@ -249,13 +249,35 @@ public class PatchGenerator {
         result.setZipBytes(Files.size(zipFile));
         result.setDurationMs(System.currentTimeMillis() - startedAt);
 
+        // 明细返回给页面时按条数截断，但截断顺序要「先保新增 / 修改，删除排最后」：
+        // 删除项往往成千上万（尤其是旧包里残留的运行时临时文件），如果按路径顺序直接切前 N 条，
+        // 会被删除项吃满名额，把用户真正要看的修改项全挤掉（页面统计 59、树里只剩 15 就是这个问题）。
         int limit = Math.max(properties.getMaxDetailSize(), 0);
-        if (changes.size() > limit) {
-            result.setChanges(new ArrayList<FileChange>(changes.subList(0, limit)));
-            result.setDetailTruncated(true);
-        } else {
-            result.setChanges(changes);
+        List<FileChange> patchableChanges = new ArrayList<FileChange>();
+        List<FileChange> deletedChanges = new ArrayList<FileChange>();
+        for (FileChange change : changes) {
+            if (change.getType() == ChangeType.DELETED) {
+                deletedChanges.add(change);
+            } else {
+                patchableChanges.add(change);
+            }
         }
+        boolean truncated = false;
+        List<FileChange> keptPatchable = patchableChanges;
+        if (keptPatchable.size() > limit) {
+            keptPatchable = new ArrayList<FileChange>(patchableChanges.subList(0, limit));
+            truncated = true;
+        }
+        int room = limit - keptPatchable.size();
+        int keptDeleted = Math.min(deletedChanges.size(), Math.max(room, 0));
+        if (keptDeleted < deletedChanges.size()) {
+            truncated = true;
+        }
+        List<FileChange> returned = new ArrayList<FileChange>(keptPatchable);
+        returned.addAll(deletedChanges.subList(0, keptDeleted));
+        result.setChanges(returned);
+        result.setDetailTruncated(truncated);
+        result.setDetailDeletedOmitted(deletedChanges.size() - keptDeleted);
 
         log.info("补丁生成完成: 新增 {} 个, 修改 {} 个（其中 jar 版本升级 {} 个）, 删除 {} 个, 仅行分隔符不同(已忽略) {} 个, "
                         + "class 编译差异(已忽略) {} 个, 输出 {}",

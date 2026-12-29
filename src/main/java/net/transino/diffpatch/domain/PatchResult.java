@@ -67,4 +67,7 @@ public class PatchResult {
 
     /** 明细是否被截断 */
     private boolean detailTruncated;
+
+    /** 明细里省掉（没返回）的「删除」条目数量；新增 / 修改永远优先保留 */
+    private int detailDeletedOmitted;
 }

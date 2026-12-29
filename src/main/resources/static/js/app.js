@@ -332,7 +332,10 @@
     $("filter").value = "";
     renderList();
     if (result.detailTruncated) {
-      toast("差异过多，页面只展示前 " + result.changes.length + " 条，完整清单见 patch-manifest.txt", true);
+      var omitted = num(result.detailDeletedOmitted);
+      toast(omitted > 0
+        ? "差异过多：新增 / 修改全部展示，删除项只展示了一部分（省掉 " + omitted + " 条），完整清单见 patch-manifest.txt"
+        : "差异过多，页面只展示前 " + result.changes.length + " 条，完整清单见 patch-manifest.txt", true);
     }
     $("resultCard").scrollIntoView({ behavior: "smooth", block: "start" });
   }
@@ -418,6 +421,12 @@
     var tree = buildTree(shown);
     var more = items.length > limit
       ? '<div class="empty">仅展示前 ' + limit + " 条，共 " + items.length + " 条</div>" : "";
+    var omitted = num(result.detailDeletedOmitted);
+    if (state.tab === "deleted" && omitted > 0) {
+      more += '<div class="empty">删除项共 ' + num(result.deletedCount) + " 条，明细只返回了 "
+        + (num(result.deletedCount) - omitted) + " 条（其余 " + omitted
+        + " 条未返回，完整清单见 patch-manifest.txt）</div>";
+    }
 
     container.innerHTML = '<div class="tree"><div class="tree-head"><span>目录 / 文件（点击目录可展开收起）</span>'
       + "<span>大小</span></div>" + renderTreeNode(tree, 0) + "</div>" + more;
