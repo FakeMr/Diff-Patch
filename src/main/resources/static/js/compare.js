@@ -12,7 +12,9 @@
     diffIndexes: [],
     current: -1,
     onlyChanges: false,
-    viewable: false
+    viewable: false,
+    /** 新增文件只有新版本一侧，用单栏展示 */
+    single: false
   };
 
   function $(id) { return document.getElementById(id); }
@@ -48,8 +50,18 @@
     $("cmpRowsNew").innerHTML = "";
   }
 
+  /** 切换单栏 / 双栏：新增文件只有新版本内容，把「旧版本」整列隐藏，右侧占满宽度 */
+  function setSingle(single) {
+    state.single = !!single;
+    var card = $("cmpCard");
+    if (card) { card.classList.toggle("single", state.single); }
+    var oldMeta = $("cmpOldMeta");
+    if (oldMeta && state.single) { oldMeta.textContent = "旧版本没有这个文件"; }
+  }
+
   function close() {
     modal().classList.remove("show");
+    setSingle(false);
     clearPanes();
     hideLoading();
     state.taskId = null;
@@ -129,10 +141,10 @@
       var block = blocks[b];
       if (block.gap) {
         // 折叠提示只放在左侧，右侧用同高空白条占位，保证两边行位对齐
-        oldHtml += gapHtml(block.from, block.to);
+        if (!state.single) { oldHtml += gapHtml(block.from, block.to); }
         newHtml += '<div class="cmp-gap"></div>';
       } else {
-        oldHtml += cellHtml("old", rows[block.index], block.index);
+        if (!state.single) { oldHtml += cellHtml("old", rows[block.index], block.index); }
         newHtml += cellHtml("new", rows[block.index], block.index);
       }
     }
@@ -152,9 +164,11 @@
     var newCell = $("cmpRowsNew").querySelector('[data-i="' + state.current + '"]');
     if (oldCell) { oldCell.classList.add("current"); }
     if (newCell) { newCell.classList.add("current"); }
-    if (!oldCell) { return; }
-    var pane = $("cmpPaneOld");
-    var target = Math.max(0, oldCell.offsetTop - pane.clientHeight / 2 + 10);
+    // 单栏（新增文件）时以右侧为准
+    var pane = state.single ? $("cmpPaneNew") : $("cmpPaneOld");
+    var cell = state.single ? newCell : oldCell;
+    if (!cell || !pane) { return; }
+    var target = Math.max(0, cell.offsetTop - pane.clientHeight / 2 + 10);
     if (Math.abs(pane.scrollTop - target) > 2) { pane.scrollTop = target; }
   }
 
@@ -188,9 +202,11 @@
     state.current = -1;
     state.onlyChanges = false;
     state.viewable = false;
+    setSingle(false);
 
-    $("cmpBadge").className = "badge MODIFIED";
-    $("cmpBadge").textContent = "修改";
+    var type = change.type || "MODIFIED";
+    $("cmpBadge").className = "badge " + type;
+    $("cmpBadge").textContent = type === "ADDED" ? "新增" : (type === "EXCLUDED" ? "已排除" : "修改");
     $("cmpTitle").textContent = String(change.path || "").split("/").pop();
     $("cmpPath").textContent = String(change.path || "");
     $("cmpOldMeta").textContent = "";
@@ -221,21 +237,30 @@
       for (var i = 0; i < state.rows.length; i++) {
         if (state.rows[i].type !== "same") { state.diffIndexes.push(i); }
       }
+      var single = data.mode === "added";
+      setSingle(single);
       var stats = data.stats || {};
-      $("cmpOldMeta").textContent = (data.oldLineCount || 0) + " 行 · " + humanSize(data.oldSize);
       $("cmpNewMeta").textContent = (data.newLineCount || 0) + " 行 · " + humanSize(data.newSize);
-      $("cmpStat").textContent = "行级差异：新增 " + (stats.added || 0) + " 行 · 删除 " + (stats.removed || 0)
-        + " 行 · 修改 " + (stats.modified || 0) + " 行";
-      if (state.diffIndexes.length === 0) {
-        $("cmpStat").textContent = "两版内容逐行一致（可能是行尾或编码层面的差异）";
+      if (single) {
+        $("cmpOldMeta").textContent = "旧版本没有这个文件";
+        $("cmpStat").textContent = "新增文件：" + (data.newLineCount || 0) + " 行全文（全部是新增内容）";
+        $("cmpTip").textContent = "这是新版本新增的文件（旧版本里没有），补丁里放的就是这份内容；长行不换行，可在列里左右滚动";
+      } else {
+        $("cmpOldMeta").textContent = (data.oldLineCount || 0) + " 行 · " + humanSize(data.oldSize);
+        $("cmpStat").textContent = "行级差异：新增 " + (stats.added || 0) + " 行 · 删除 " + (stats.removed || 0)
+          + " 行 · 修改 " + (stats.modified || 0) + " 行";
+        if (state.diffIndexes.length === 0) {
+          $("cmpStat").textContent = "两版内容逐行一致（可能是行尾或编码层面的差异）";
+        }
       }
       if (data.coarse) {
         $("cmpTip").textContent = "这段差异过大，已按整块替换展示（红=旧版本内容，绿=新版本内容）；长行不换行，可在每列里左右滚动";
       }
       var big = state.rows.length > BIG_FILE_LINES;
-      state.onlyChanges = big;
-      $("cmpOnlyChanges").checked = big;
-      $("cmpOnlyChanges").disabled = state.rows.length <= 200;
+      // 新增文件每一行都是差异，「仅显示差异」没有意义，直接禁用
+      state.onlyChanges = single ? false : big;
+      $("cmpOnlyChanges").checked = state.onlyChanges;
+      $("cmpOnlyChanges").disabled = single || state.rows.length <= 200;
       render();
     }).catch(function (e) {
       fail("读取失败：" + (e && e.message ? e.message : "网络异常"));

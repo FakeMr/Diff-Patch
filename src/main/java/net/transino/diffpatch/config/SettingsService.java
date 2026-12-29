@@ -12,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 /**
@@ -55,6 +56,9 @@ public class SettingsService {
     /** 默认值：来自配置文件 diff-patch.picker-mode（local / browser） */
     private final String defaultPickerMode;
 
+    /** 默认值：来自配置文件 diff-patch.exclude-config-extensions（默认勾选的排除后缀） */
+    private final List<String> defaultExcludedExtensions;
+
     private volatile boolean ignoreLineEndings;
 
     private volatile boolean manifestEnabled;
@@ -67,6 +71,9 @@ public class SettingsService {
 
     /** 来源选择方式：local / browser */
     private volatile String pickerMode;
+
+    /** 命中这些后缀的文件差异不放进补丁（只在清单里提示），默认空 = 不排除 */
+    private volatile List<String> excludedExtensions;
 
     public SettingsService(DiffPatchProperties properties) {
         this.properties = properties;
@@ -82,16 +89,19 @@ public class SettingsService {
         this.defaultIgnoreClassCompileNoise = properties.isIgnoreClassCompileNoise();
         this.defaultIgnoreConcatCompileNoise = properties.isIgnoreConcatCompileNoise();
         this.defaultPickerMode = normalizePickerMode(properties.getPickerMode(), "local");
+        this.defaultExcludedExtensions = Collections.unmodifiableList(normalize(properties.getExcludeConfigExtensions()));
 
         this.ignoreLineEndings = defaultIgnoreLineEndings;
         this.manifestEnabled = defaultManifestEnabled;
         this.ignoreClassCompileNoise = defaultIgnoreClassCompileNoise;
         this.ignoreConcatCompileNoise = defaultIgnoreConcatCompileNoise;
         this.pickerMode = defaultPickerMode;
+        this.excludedExtensions = defaultExcludedExtensions;
         log.info("设置初始值来自配置：最大补丁文件数量={}（只认 application.yml），忽略行分隔符={}，生成清单={}，"
-                        + "忽略 class 编译差异={}，忽略字符串拼接写法差异={}，对比模式={}，视为文本的后缀={}（只认 application.yml）",
+                        + "忽略 class 编译差异={}，忽略字符串拼接写法差异={}，对比模式={}，视为文本的后缀={}（只认 application.yml），"
+                        + "排除配置文件后缀={}",
                 defaultMaxPatchFiles, ignoreLineEndings, manifestEnabled, ignoreClassCompileNoise,
-                ignoreConcatCompileNoise, pickerMode, getTextExtensions());
+                ignoreConcatCompileNoise, pickerMode, getTextExtensions(), excludedExtensions);
     }
 
     @PostConstruct
@@ -119,9 +129,13 @@ public class SettingsService {
             if (data.getPickerMode() != null) {
                 pickerMode = normalizePickerMode(data.getPickerMode(), defaultPickerMode);
             }
+            if (data.getExcludedExtensions() != null) {
+                excludedExtensions = Collections.unmodifiableList(normalize(data.getExcludedExtensions()));
+            }
             log.info("读取设置: 忽略行分隔符={}，生成清单={}，忽略 class 编译差异={}，忽略字符串拼接写法差异={}，"
-                            + "对比模式={}（最大补丁文件数量、文本后缀仍按 application.yml）",
-                    ignoreLineEndings, manifestEnabled, ignoreClassCompileNoise, ignoreConcatCompileNoise, pickerMode);
+                            + "对比模式={}，排除配置文件后缀={}（最大补丁文件数量、文本后缀仍按 application.yml）",
+                    ignoreLineEndings, manifestEnabled, ignoreClassCompileNoise, ignoreConcatCompileNoise, pickerMode,
+                    excludedExtensions);
         } catch (IOException e) {
             log.warn("读取设置文件失败，使用配置默认值: {}", settingsFile, e);
         }
@@ -186,6 +200,44 @@ public class SettingsService {
         return "browser".equals(pickerMode);
     }
 
+    /** 设置弹框里「排除配置文件后缀」的可勾选候选项：只认 application.yml 的 diff-patch.config-extensions */
+    public List<String> getConfigExtensionCandidates() {
+        return normalize(properties.getConfigExtensions());
+    }
+
+    /** 当前勾选的排除后缀（小写、不含点）；空表示不排除任何文件 */
+    public List<String> getExcludedExtensions() {
+        return excludedExtensions;
+    }
+
+    public List<String> getDefaultExcludedExtensions() {
+        return defaultExcludedExtensions;
+    }
+
+    /**
+     * 这个相对路径的文件后缀是否在「排除配置文件后缀」里。
+     * 命中后对比仍然照做，但差异不进补丁（按「已排除」单独提示），避免把现场环境的配置直接覆盖掉。
+     */
+    public boolean isExcludedByConfigExtension(String relative) {
+        List<String> extensions = excludedExtensions;
+        if (extensions == null || extensions.isEmpty() || relative == null) {
+            return false;
+        }
+        String extension = extensionOf(relative);
+        return !extension.isEmpty() && extensions.contains(extension);
+    }
+
+    /** 取文件后缀（小写、不含点）；没有后缀返回空串 */
+    public static String extensionOf(String relative) {
+        String name = relative;
+        int slash = name.lastIndexOf('/');
+        if (slash >= 0) {
+            name = name.substring(slash + 1);
+        }
+        int dot = name.lastIndexOf('.');
+        return dot > 0 && dot < name.length() - 1 ? name.substring(dot + 1).toLowerCase(java.util.Locale.ROOT) : "";
+    }
+
     public Path getSettingsFile() {
         return settingsFile;
     }
@@ -203,6 +255,18 @@ public class SettingsService {
     public synchronized void updateSettings(Boolean ignoreLineEndings, Boolean manifestEnabled,
                                             Boolean ignoreClassCompileNoise, Boolean ignoreConcatCompileNoise,
                                             String pickerMode) {
+        updateSettings(ignoreLineEndings, manifestEnabled, ignoreClassCompileNoise, ignoreConcatCompileNoise,
+                pickerMode, null);
+    }
+
+    /**
+     * 保存设置（带「排除配置文件后缀」）。
+     *
+     * @param excludedExtensions 勾选的排除后缀，null 表示不改；传空列表表示全不排除
+     */
+    public synchronized void updateSettings(Boolean ignoreLineEndings, Boolean manifestEnabled,
+                                            Boolean ignoreClassCompileNoise, Boolean ignoreConcatCompileNoise,
+                                            String pickerMode, List<String> excludedExtensions) {
         boolean dirty = false;
         if (ignoreLineEndings != null) {
             this.ignoreLineEndings = ignoreLineEndings;
@@ -228,12 +292,16 @@ public class SettingsService {
             this.pickerMode = value;
             dirty = true;
         }
+        if (excludedExtensions != null) {
+            this.excludedExtensions = Collections.unmodifiableList(normalize(excludedExtensions));
+            dirty = true;
+        }
         if (dirty) {
             persist();
             log.info("设置已更新: 忽略行分隔符={}，生成清单={}，忽略 class 编译差异={}，忽略字符串拼接写法差异={}，"
-                            + "对比模式={}（最大补丁文件数量、文本后缀仍按 application.yml）",
+                            + "对比模式={}，排除配置文件后缀={}（最大补丁文件数量、文本后缀仍按 application.yml）",
                     this.ignoreLineEndings, this.manifestEnabled, this.ignoreClassCompileNoise,
-                    this.ignoreConcatCompileNoise, this.pickerMode);
+                    this.ignoreConcatCompileNoise, this.pickerMode, this.excludedExtensions);
         }
     }
 
@@ -253,6 +321,7 @@ public class SettingsService {
         data.setIgnoreClassCompileNoise(ignoreClassCompileNoise);
         data.setIgnoreConcatCompileNoise(ignoreConcatCompileNoise);
         data.setPickerMode(pickerMode);
+        data.setExcludedExtensions(excludedExtensions);
         try {
             Path parent = settingsFile.getParent();
             if (parent != null) {
@@ -317,6 +386,9 @@ public class SettingsService {
 
         private String pickerMode;
 
+        /** 勾选的「排除配置文件后缀」（小写、不含点）；null 表示用的是默认值 */
+        private List<String> excludedExtensions;
+
         public Boolean getIgnoreLineEndings() {
             return ignoreLineEndings;
         }
@@ -355,6 +427,14 @@ public class SettingsService {
 
         public void setPickerMode(String pickerMode) {
             this.pickerMode = pickerMode;
+        }
+
+        public List<String> getExcludedExtensions() {
+            return excludedExtensions;
+        }
+
+        public void setExcludedExtensions(List<String> excludedExtensions) {
+            this.excludedExtensions = excludedExtensions;
         }
     }
 }

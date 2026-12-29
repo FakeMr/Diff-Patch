@@ -10,7 +10,10 @@
     FAILED: "失败"
   };
 
-  var TYPE_LABEL = { ADDED: "新增", MODIFIED: "修改", UPGRADED: "版本升级", DELETED: "删除" };
+  var TYPE_LABEL = { ADDED: "新增", MODIFIED: "修改", UPGRADED: "版本变化", DELETED: "删除", EXCLUDED: "已排除" };
+
+  /** 版本变化方向的中文说明 */
+  var VERSION_DIR_LABEL = { upgrade: "升级", downgrade: "降级", change: "版本号未变" };
 
   var state = { taskId: null, timer: null, result: null, tab: "changed", env: {}, settings: null,
     limitSummary: null, outputTouched: false, pickerUnavailable: false, popItems: [], popIndex: -1 };
@@ -311,6 +314,7 @@
     $("sModified").textContent = num(result.modifiedCount);
     $("sDeleted").textContent = num(result.deletedCount);
     if ($("sUpgraded")) { $("sUpgraded").textContent = num(result.upgradedCount); }
+    if ($("sExcluded")) { $("sExcluded").textContent = num(result.excludedCount); }
     $("sUnchanged").textContent = num(result.unchangedCount);
     $("sSize").textContent = humanSize(result.zipBytes);
     $("rPatchDir").textContent = result.patchDir || "-";
@@ -320,14 +324,18 @@
       + "　耗时：" + (num(result.durationMs) / 1000).toFixed(1) + "s"
       + "　写入：" + humanSize(result.copiedBytes)
       + (num(result.upgradedCount) > 0
-        ? "　jar 版本升级：" + num(result.upgradedCount) + " 个（计入修改）" : "")
+        ? "　jar 版本变化：" + num(result.upgradedCount) + " 个（计入修改，其中升级 "
+          + num(result.jarUpgradeCount) + " / 降级 " + num(result.jarDowngradeCount) + "）" : "")
+      + (num(result.excludedCount) > 0
+        ? "　已排除配置文件：" + num(result.excludedCount) + " 个（没放进补丁）" : "")
       + (num(result.lineEndingIgnoredCount) > 0
         ? "　仅行分隔符不同已忽略：" + num(result.lineEndingIgnoredCount) + " 个" : "")
       + (num(result.classNoiseIgnoredCount) > 0
         ? "　class 编译差异已忽略：" + num(result.classNoiseIgnoredCount) + " 个" : "");
 
     $("btnDownload").href = "api/patch/tasks/" + state.taskId + "/download";
-    $("tabCountChanged").textContent = "(" + (num(result.addedCount) + num(result.modifiedCount)) + ")";
+    $("tabCountChanged").textContent = "("
+      + (num(result.addedCount) + num(result.modifiedCount) + num(result.excludedCount)) + ")";
     $("tabCountDeleted").textContent = "(" + num(result.deletedCount) + ")";
     $("filter").value = "";
     renderList();
@@ -369,6 +377,14 @@
     return texts.indexOf(ext) >= 0;
   }
 
+  /** 哪些差异条目能点「详情」看内容：新增、修改，以及被排除掉但内容确实变了的 */
+  function detailable(change) {
+    var type = change.type;
+    if (type === "ADDED" || type === "MODIFIED") { return true; }
+    if (type === "EXCLUDED") { return change.excludedFrom === "ADDED" || change.excludedFrom === "MODIFIED"; }
+    return false;
+  }
+
   function renderTreeNode(node, depth) {
     var indent = ' style="padding-left:' + (depth * 16 + 12) + 'px"';
     var html = "";
@@ -383,15 +399,21 @@
       var change = item.change;
       var type = change.type;
       var label = TYPE_LABEL[type] || type;
-      var size = type === "DELETED" ? humanSize(change.oldSize) : humanSize(change.newSize);
+      var size = (type === "DELETED" || (type === "EXCLUDED" && change.excludedFrom === "DELETED"))
+        ? humanSize(change.oldSize) : humanSize(change.newSize);
       var oldTag = (type === "UPGRADED" && change.oldPath)
         ? '<span class="old-jar">原 ' + escapeHtml(change.oldPath.split("/").pop()) + "</span>" : "";
-      var detailBtn = (type === "MODIFIED" && isTextPath(item.name))
+      // 版本变化：把方向（升级 / 降级）直接写在行上，不用点开就能看出来
+      var versionTag = (type === "UPGRADED" && change.oldVersion && change.newVersion)
+        ? '<span class="old-jar">' + escapeHtml(change.oldVersion + " → " + change.newVersion)
+          + " " + (VERSION_DIR_LABEL[change.versionDirection] || "") + "</span>" : "";
+      var detailBtn = (detailable(change) && isTextPath(item.name))
         ? '<button class="mini detail-btn" type="button" data-i="' + item.index
-          + '" title="左右对照查看这个文本文件改了哪些行">详情</button>' : "";
-      html += '<div class="tree-file" data-i="' + item.index + '"' + indent + '>'
+          + '" title="' + (type === "ADDED" ? "查看新增文件的内容（旧版本没有它）" : "左右对照查看这个文本文件改了哪些行")
+          + '">详情</button>' : "";
+      html += '<div class="tree-file' + (type === "EXCLUDED" ? " excluded" : "") + '" data-i="' + item.index + '"' + indent + '>'
         + '<span class="badge ' + type + '">' + label + "</span>"
-        + '<span class="name">' + escapeHtml(item.name) + "</span>" + oldTag + detailBtn
+        + '<span class="name">' + escapeHtml(item.name) + "</span>" + oldTag + versionTag + detailBtn
         + '<span class="num">' + size + "</span></div>";
     });
     return html;
@@ -445,12 +467,17 @@
   function sizeCompareText(change) {
     if (change.type === "ADDED") { return "新增 " + humanSize(change.newSize); }
     if (change.type === "DELETED") { return "删除前 " + humanSize(change.oldSize); }
+    if (change.type === "EXCLUDED") {
+      if (change.excludedFrom === "DELETED") { return "新版本已删除（旧版 " + humanSize(change.oldSize) + "）"; }
+      if (change.excludedFrom === "ADDED") { return "新版本新增 " + humanSize(change.newSize) + "（没放进补丁）"; }
+    }
     var oldSize = num(change.oldSize), newSize = num(change.newSize), delta = newSize - oldSize;
     var sign = delta > 0 ? "+" : (delta < 0 ? "-" : "");
     var pct = oldSize > 0
       ? "，" + (delta > 0 ? "+" : "") + (delta * 100 / oldSize).toFixed(1) + "%" : "";
     return humanSize(oldSize) + " → " + humanSize(newSize)
-      + "（" + sign + humanSize(Math.abs(delta)) + pct + "）";
+      + "（" + sign + humanSize(Math.abs(delta)) + pct + "）"
+      + (change.type === "EXCLUDED" ? "　没放进补丁" : "");
   }
 
   function diffRow(key, value, mono) {
@@ -461,7 +488,8 @@
   function hintOf(type) {
     if (type === "ADDED") { return "新版本新增的文件，补丁里会包含它。"; }
     if (type === "DELETED") { return "新版本已删除的文件：只在清单里列出，补丁不会把它从旧版本删掉，需要人工确认是否清理。"; }
-    if (type === "UPGRADED") { return "同一目录下同一 artifact 的 jar 被新版本取代，按「修改」处理：补丁里放的是新版本 jar，不算新增也不算删除。"; }
+    if (type === "UPGRADED") { return "同一目录下同一 artifact 的 jar 被新版本文件取代，按「修改」处理：补丁里放的是新文件，不算新增也不算删除。括号里的版本号能看出是升级还是降级。"; }
+    if (type === "EXCLUDED") { return "命中你在「设置」里勾选的排除配置文件后缀：内容照样比对、照样统计，但不会写进补丁（这些文件在部署环境里常被现场改过，直接覆盖会冲掉生产配置）。确需它跟着发布，就去设置里取消这个后缀。"; }
     return "两版内容不同，按修改处理：补丁里放的是新版本文件。";
   }
 
@@ -483,12 +511,19 @@
     if (type === "UPGRADED") {
       var from = String(change.oldPath || "").split("/").pop();
       var to = String(change.path || "").split("/").pop();
-      rows.push(diffRow("升级", from + "  →  " + to));
-      var vFrom = jarVersionOf(from), vTo = jarVersionOf(to);
-      if (vFrom || vTo) { rows.push(diffRow("版本", vFrom + "  →  " + vTo)); }
+      rows.push(diffRow("文件名", from + "  →  " + to));
+      var vFrom = change.oldVersion || jarVersionOf(from);
+      var vTo = change.newVersion || jarVersionOf(to);
+      if (vFrom || vTo) { rows.push(diffRow("版本号", vFrom + "  →  " + vTo)); }
+      rows.push(diffRow("方向", VERSION_DIR_LABEL[change.versionDirection || ""] || "无法比较"));
     }
     rows.push(diffRow("路径", change.path));
     if (type === "UPGRADED" && change.oldPath) { rows.push(diffRow("旧路径", change.oldPath)); }
+    if (type === "EXCLUDED") {
+      var fromLabel = TYPE_LABEL[change.excludedFrom] || "变化";
+      rows.push(diffRow("原类型", fromLabel + "（命中排除后缀 ."
+        + String(change.path || "").split(".").pop() + "，未放进补丁）"));
+    }
     rows.push(diffRow("大小", sizeCompareText(change)));
     rows.push(diffRow(type === "ADDED" ? "旧 SHA-256" : "旧 SHA-256",
       change.oldHash || "—", true));
@@ -553,6 +588,7 @@
       + "。开启后：同一句话，旧包编译成「日」+「无数据」两段拼，新包编译成一整段「日无数据」，"
       + "拼出来的文字一模一样，就不算修改；文字本身变了（如「日无数据」改成「日有数据」）照样算修改。"
       + "这一项要先把上面「忽略 .class 的编译差异」打开才生效。";
+    renderExcludeExtGroup(settings);
     setPickerModeRadio(settings.pickerMode || "local");
     $("pickerModeTip").textContent = "application.yml 默认：" + (settings.defaultPickerMode === "browser"
       ? "服务器对比" : "本机对比")
@@ -572,12 +608,43 @@
     $("settingsModal").className = "modal";
   }
 
+  // 「排除配置文件后缀」勾选组：候选项来自 application.yml 的 diff-patch.config-extensions
+  function renderExcludeExtGroup(settings) {
+    var group = $("excludeExtGroup");
+    if (!group) { return; }
+    var candidates = settings.configExtensionCandidates || [];
+    var selected = settings.excludedExtensions || [];
+    group.innerHTML = "";
+    candidates.forEach(function (ext) {
+      var checked = selected.indexOf(ext) >= 0 ? " checked" : "";
+      group.insertAdjacentHTML("beforeend",
+        '<label class="ext-item"><input type="checkbox" value="' + escapeHtml(ext) + '"' + checked + ">."
+          + escapeHtml(ext) + "</label>");
+    });
+    var tip = $("excludeExtTip");
+    if (tip) {
+      tip.innerHTML = selected.length
+        ? "已勾选 <b>" + escapeHtml(selected.map(function (e) { return "." + e; }).join("、")) + "</b>："
+          + "这些文件在两版里内容不同，但不会写进补丁，只在清单里单列「已排除」提示，需要你按各环境手工合并。"
+        : "默认一个都没勾：所有差异文件都会正常进补丁。"
+          + "如果旧包部署环境里 <code>config.properties</code> / <code>redis.properties</code> 这类文件被现场改过（库地址、密码、日志路径），"
+          + "建议勾上对应后缀，避免补丁覆盖时把生产配置冲掉。";
+    }
+  }
+
+  function pickedExcludeExtensions() {
+    var group = $("excludeExtGroup");
+    if (!group) { return []; }
+    return Array.prototype.map.call(group.querySelectorAll('input[type="checkbox"]:checked'),
+      function (box) { return box.value; });
+  }
+
   // 设置弹框最下面一行：告诉用户这些配置存在哪个 json 文件里
   function renderSettingsFileTip() {
     var file = (state.settings && state.settings.settingsFile) || "";
     $("settingsFileTip").innerHTML = file
       ? "页面配置保存在 " + "<code>" + escapeHtml(file) + "</code>"
-        + "（对比模式、忽略行分隔符、清单、忽略 class 编译差异、拼接写法差异；最大补丁文件数量与文本后缀只认 application.yml）"
+        + "（对比模式、忽略行分隔符、清单、忽略 class 编译差异、拼接写法差异、排除配置文件后缀；最大补丁文件数量与文本后缀只认 application.yml）"
       : "页面配置保存在服务端的 settings.json，路径由 application.yml 的 <code>diff-patch.settings-file</code> 决定";
   }
 
@@ -602,6 +669,7 @@
         manifestEnabled: $("manifestOn").checked,
         ignoreClassCompileNoise: $("ignoreClassNoise").checked,
         ignoreConcatCompileNoise: $("ignoreConcatNoise").checked,
+        excludedExtensions: pickedExcludeExtensions(),
         pickerMode: getPickerModeRadio()
       })
     }).then(function (r) { return r.json(); }).then(function (res) {
@@ -617,6 +685,7 @@
       state.settings.ignoreClassCompileNoise = res.data.ignoreClassCompileNoise;
       state.settings.ignoreConcatCompileNoise = res.data.ignoreConcatCompileNoise;
       if (res.data.pickerMode) { state.settings.pickerMode = res.data.pickerMode; }
+      if (res.data.excludedExtensions) { state.settings.excludedExtensions = res.data.excludedExtensions; }
       applyPickerMode();
       state.settings.textExtensions = res.data.textExtensions;
       closeSettings();

@@ -283,6 +283,13 @@ body.dark .tree-file .detail-btn:hover {
   color: #c3d7ff;
 }
 
+/* 新增文件只有新版本一侧：隐藏「旧版本」列，右侧占满整个宽度 */
+.cmp-card.single .cmp-colhead { grid-template-columns: 1fr; }
+.cmp-card.single .cmp-colhead .old { display: none; }
+.cmp-card.single .cmp-pane.old { display: none; }
+.cmp-card.single .cmp-pane.new { flex: 1 1 100%; }
+.cmp-card.single .cmp-col-title.new { border-left: 0; }
+
 /* ---------- 深色模式 ---------- */
 body.dark .cmp-colhead {
   background: #18202f;

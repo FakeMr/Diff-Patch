@@ -65,4 +65,16 @@ public class DiffPatchProperties {
      * 只是 javac 折叠相邻常量的方式不同。默认关闭（严格按指令比对）。
      */
     private boolean ignoreConcatCompileNoise = false;
+
+    /**
+     * 「排除配置文件后缀」在设置弹框里可勾选的候选项（小写、不含点）。只认 application.yml，
+     * 想增减候选就在 yml 里改 {@code diff-patch.config-extensions}。
+     */
+    private List<String> configExtensions = new ArrayList<String>();
+
+    /**
+     * 「排除配置文件后缀」的默认勾选值：默认空，表示谁都不排除。
+     * 页面保存过之后以保存值为准（写在 settings.json 的 excludedExtensions 里）。
+     */
+    private List<String> excludeConfigExtensions = new ArrayList<String>();
 }

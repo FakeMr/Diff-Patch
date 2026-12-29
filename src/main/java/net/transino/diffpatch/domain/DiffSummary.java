@@ -25,8 +25,17 @@ public class DiffSummary {
 
     private long unchangedCount;
 
-    /** 版本升级的 jar 对数（属于修改，单独统计便于展示） */
+    /** jar 版本变化的对数（属于修改，单独统计便于展示） */
     private int upgradedCount;
+
+    /** 已排除（命中设置里勾选的排除后缀，不进补丁）的文件数 */
+    private int excludedCount;
+
+    /** 版本变化里真正升版本的数量 */
+    private int jarUpgradeCount;
+
+    /** 版本变化里降版本的数量 */
+    private int jarDowngradeCount;
 
     /** 需要写入补丁的文件数（新增 + 修改，其中修改包含版本升级） */
     public int getPatchFileCount() {

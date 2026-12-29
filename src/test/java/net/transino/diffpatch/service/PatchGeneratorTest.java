@@ -121,8 +121,10 @@ class PatchGeneratorTest {
         PatchResult result = patchGenerator.generate(request, tempDir.resolve("work-up"),
                 (phase, current, total, message) -> { });
 
-        // 旧 jar 消失 + 新 jar 出现 → 算一组版本升级（计入修改，不算新增/删除）
+        // 旧 jar 消失 + 新 jar 出现 → 算一组版本变化（计入修改，不算新增/删除）
         assertThat(result.getUpgradedCount()).isEqualTo(1);
+        assertThat(result.getJarUpgradeCount()).isEqualTo(1);
+        assertThat(result.getJarDowngradeCount()).isZero();
         assertThat(result.getAddedCount()).isZero();
         assertThat(result.getDeletedCount()).isZero();
         assertThat(result.getModifiedCount()).isEqualTo(2);
@@ -139,6 +141,9 @@ class PatchGeneratorTest {
         assertThat(jar.getOldPath()).isEqualTo("WEB-INF/lib/demo-1.0.0.jar");
         assertThat(jar.getOldSize()).isEqualTo(3L);
         assertThat(jar.getNewSize()).isEqualTo(4L);
+        assertThat(jar.getOldVersion()).isEqualTo("1.0.0");
+        assertThat(jar.getNewVersion()).isEqualTo("1.2.0");
+        assertThat(jar.getVersionDirection()).isEqualTo("upgrade");
         assertThat(jar.getOldHash()).isNotNull();
         assertThat(jar.getNewHash()).isNotNull();
         assertThat(jar.getOldHash()).isNotEqualTo(jar.getNewHash());
@@ -148,8 +153,117 @@ class PatchGeneratorTest {
         assertThat(patchDir.resolve("WEB-INF/lib/demo-1.0.0.jar")).doesNotExist();
 
         List<String> manifest = Files.readAllLines(Paths.get(result.getManifestFile()), StandardCharsets.UTF_8);
-        assertThat(manifest).anyMatch(line -> line.startsWith("[版本升级] WEB-INF/lib/demo-1.2.0.jar"));
-        assertThat(String.join("\n", manifest)).contains("jar 包版本升级: 1 个");
+        assertThat(manifest).anyMatch(line -> line.startsWith("[版本变化] WEB-INF/lib/demo-1.2.0.jar"));
+        assertThat(String.join("\n", manifest)).contains("jar 版本变化: 1 个");
+        assertThat(String.join("\n", manifest)).contains("（1.0.0 → 1.2.0，升级）");
+    }
+
+    @Test
+    void shouldMarkDowngradeWhenNewJarVersionIsLower() throws IOException {
+        Path oldDir = tempDir.resolve("down-old");
+        Path newDir = tempDir.resolve("down-new");
+        Path outDir = tempDir.resolve("down-out");
+        Files.createDirectories(outDir);
+
+        // 新包里同一个 artifact 的版本号反而更小：归类仍然是「修改（版本变化）」，但方向是降级
+        writeRaw(oldDir.resolve("WEB-INF/lib/tool-1.3.7.jar"), new byte[]{1, 2});
+        writeRaw(newDir.resolve("WEB-INF/lib/tool-1.3.6.jar"), new byte[]{3, 4, 5});
+
+        PatchRequest request = new PatchRequest();
+        request.setNewPath(newDir.toString());
+        request.setOldPath(oldDir.toString());
+        request.setOutputDir(outDir.toString());
+        request.setPatchName("down");
+
+        PatchResult result = patchGenerator.generate(request, tempDir.resolve("work-down"),
+                (phase, current, total, message) -> { });
+
+        assertThat(result.getModifiedCount()).isEqualTo(1);
+        assertThat(result.getAddedCount()).isZero();
+        assertThat(result.getDeletedCount()).isZero();
+        assertThat(result.getJarUpgradeCount()).isZero();
+        assertThat(result.getJarDowngradeCount()).isEqualTo(1);
+        FileChange jar = result.getChanges().get(0);
+        assertThat(jar.getOldVersion()).isEqualTo("1.3.7");
+        assertThat(jar.getNewVersion()).isEqualTo("1.3.6");
+        assertThat(jar.getVersionDirection()).isEqualTo("downgrade");
+        assertThat(Paths.get(result.getPatchDir()).resolve("WEB-INF/lib/tool-1.3.6.jar")).exists();
+        assertThat(String.join("\n", Files.readAllLines(Paths.get(result.getManifestFile()),
+                StandardCharsets.UTF_8))).contains("（1.3.7 → 1.3.6，降级）");
+    }
+
+    @Test
+    void shouldCompareVersionTextsForUpgradeOrDowngrade() {
+        assertThat(PatchGenerator.versionDirection("1.3.7", "1.3.6")).isEqualTo("downgrade");
+        assertThat(PatchGenerator.versionDirection("1.3.6", "1.3.7")).isEqualTo("upgrade");
+        assertThat(PatchGenerator.versionDirection("1.3.6", "1.3.6")).isEqualTo("change");
+        assertThat(PatchGenerator.versionDirection("4.3.29.RELEASE", "4.3.30.RELEASE")).isEqualTo("upgrade");
+        assertThat(PatchGenerator.versionDirection(null, "2.0")).isEqualTo("change");
+        // 分段按数值比大小，不是字符串比大小
+        assertThat(PatchGenerator.compareVersionText("1.2", "1.10")).isEqualTo(-1);
+        assertThat(PatchGenerator.compareVersionText("2.0", "2.0.1")).isEqualTo(-1);
+    }
+
+    @Test
+    void shouldSkipExcludedConfigExtensionsFromPatch() throws IOException {
+        Path oldDir = tempDir.resolve("excl-old");
+        Path newDir = tempDir.resolve("excl-new");
+        Path outDir = tempDir.resolve("excl-out");
+        Files.createDirectories(outDir);
+
+        write(oldDir.resolve("WEB-INF/classes/config.properties"), "db.url=old");
+        write(newDir.resolve("WEB-INF/classes/config.properties"), "db.url=new");
+        write(oldDir.resolve("WEB-INF/classes/app.properties"), "x=1");
+        write(newDir.resolve("WEB-INF/classes/app.properties"), "x=1");
+        write(oldDir.resolve("WEB-INF/classes/db.properties"), "only-in-old");
+        write(oldDir.resolve("WEB-INF/classes/A.class"), "v1");
+        write(newDir.resolve("WEB-INF/classes/A.class"), "v2");
+
+        List<String> original = settingsService.getExcludedExtensions();
+        try {
+            settingsService.updateSettings(null, null, null, null, null,
+                    java.util.Collections.singletonList(".PROPERTIES"));
+
+            PatchRequest request = new PatchRequest();
+            request.setNewPath(newDir.toString());
+            request.setOldPath(oldDir.toString());
+            request.setOutputDir(outDir.toString());
+            request.setPatchName("excl");
+
+            PatchResult result = patchGenerator.generate(request, tempDir.resolve("work-excl"),
+                    (phase, current, total, message) -> { });
+
+            // config.properties 内容变了但被排除；db.properties 只在旧包（删除）也被排除；app.properties 未变仍是未变化
+            assertThat(result.getExcludedCount()).isEqualTo(2);
+            assertThat(result.getAddedCount()).isZero();
+            assertThat(result.getModifiedCount()).isEqualTo(1);
+            assertThat(result.getDeletedCount()).isZero();
+            assertThat(result.getUnchangedCount()).isEqualTo(1);
+
+            FileChange excluded = null;
+            for (FileChange change : result.getChanges()) {
+                if (change.getPath().endsWith("config.properties")) {
+                    excluded = change;
+                }
+            }
+            assertThat(excluded).isNotNull();
+            assertThat(excluded.getType()).isEqualTo(ChangeType.EXCLUDED);
+            assertThat(excluded.getExcludedFrom()).isEqualTo(ChangeType.MODIFIED);
+            assertThat(excluded.getNewHash()).isNotNull();
+            assertThat(excluded.getOldHash()).isNotNull();
+
+            Path patchDir = Paths.get(result.getPatchDir());
+            assertThat(patchDir.resolve("WEB-INF/classes/config.properties")).doesNotExist();
+            assertThat(patchDir.resolve("WEB-INF/classes/A.class")).exists();
+
+            String manifest = String.join("\n", Files.readAllLines(Paths.get(result.getManifestFile()),
+                    StandardCharsets.UTF_8));
+            assertThat(manifest).contains("已排除(配置文件): 2 个");
+            assertThat(manifest).contains("[已排除] WEB-INF/classes/config.properties");
+            assertThat(manifest).contains("后缀 .properties");
+        } finally {
+            settingsService.updateSettings(null, null, null, null, null, original);
+        }
     }
 
     @Test

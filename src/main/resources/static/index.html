@@ -107,8 +107,9 @@
     <div class="stats">
       <div class="stat add"><div class="k">新增文件</div><div class="v" id="sAdded">0</div></div>
       <div class="stat mod"><div class="k" id="sModifiedKey">修改文件</div><div class="v" id="sModified">0</div></div>
-      <div class="stat up"><div class="k">其中版本升级</div><div class="v" id="sUpgraded">0</div></div>
+      <div class="stat up"><div class="k">其中版本变化</div><div class="v" id="sUpgraded">0</div></div>
       <div class="stat del"><div class="k">删除文件</div><div class="v" id="sDeleted">0</div></div>
+      <div class="stat excl"><div class="k">已排除配置</div><div class="v" id="sExcluded">0</div></div>
       <div class="stat"><div class="k">未变化</div><div class="v" id="sUnchanged">0</div></div>
       <div class="stat bytes"><div class="k">补丁包大小</div><div class="v" id="sSize">-</div></div>
     </div>
@@ -129,7 +130,7 @@
     </div>
 
     <div class="tabs">
-      <button class="tab active" data-tab="changed">新增 / 修改 / 版本升级 <span id="tabCountChanged">(0)</span></button>
+      <button class="tab active" data-tab="changed">新增 / 修改 / 版本变化 <span id="tabCountChanged">(0)</span></button>
       <button class="tab" data-tab="deleted">已删除 <span id="tabCountDeleted">(0)</span></button>
     </div>
     <div class="filter-line">
@@ -138,7 +139,7 @@
       <button class="mini" id="btnCollapseAll">收起全部</button>
     </div>
     <div class="filelist" id="filelist"><div class="empty">暂无数据</div></div>
-    <p class="hint" style="margin:12px 0 4px">点任意一个文件，会浮出这条差异的详细信息（类型、新旧大小、SHA-256 哈希，jar 包还会给出升级前后的版本）。</p>
+    <p class="hint" style="margin:12px 0 4px">点任意一个文件，会浮出这条差异的详细信息（类型、新旧大小、SHA-256 哈希，jar 包还会给出变化前后的版本）；文本类的新增、修改文件右边有「详情」，可看逐行内容。</p>
 
     <p class="note">
       <strong>怎么发布：</strong>把补丁目录里的内容，按原结构覆盖到旧版本的部署目录（或解压后覆盖进 war 包再重新打包）即可。<br>
@@ -200,6 +201,10 @@
     </label>
     <div class="field-tip" id="concatNoiseTip"></div>
 
+    <div class="field-label" style="margin-top:18px">排除配置文件后缀（勾上的不放进补丁）</div>
+    <div class="ext-group" id="excludeExtGroup"></div>
+    <div class="field-tip" id="excludeExtTip"></div>
+
     <div class="field-label" style="margin-top:16px">视为文本的文件后缀（只读，改 application.yml）</div>
     <div class="field-tip" id="textExtTip"></div>
 
@@ -235,9 +240,9 @@
   <div class="diff-pop-body" id="diffPopBody"></div>
 </div>
 
-<!-- 单个文本文件的左右对照（点差异树里的「详情」按钮打开） -->
+<!-- 单个文本文件的内容对照：修改是左右两列，新增只有右侧一列（点差异树里的「详情」按钮打开） -->
 <div class="modal" id="textDiffModal">
-  <div class="modal-card cmp-card">
+  <div class="modal-card cmp-card" id="cmpCard">
     <div class="cmp-head">
       <div class="cmp-head-main">
         <span class="badge MODIFIED" id="cmpBadge">修改</span>
@@ -254,12 +259,12 @@
       <button class="mini" id="cmpNext" type="button">下一个差异</button>
     </div>
     <div class="cmp-colhead">
-      <span class="cmp-col-title">旧版本<span class="cmp-meta" id="cmpOldMeta"></span></span>
-      <span class="cmp-col-title">新版本<span class="cmp-meta" id="cmpNewMeta"></span></span>
+      <span class="cmp-col-title old">旧版本<span class="cmp-meta" id="cmpOldMeta"></span></span>
+      <span class="cmp-col-title new">新版本<span class="cmp-meta" id="cmpNewMeta"></span></span>
     </div>
     <div class="cmp-body" id="cmpBody">
-      <div class="cmp-pane" id="cmpPaneOld"><div class="cmp-rows" id="cmpRowsOld"></div></div>
-      <div class="cmp-pane" id="cmpPaneNew"><div class="cmp-rows" id="cmpRowsNew"></div></div>
+      <div class="cmp-pane old" id="cmpPaneOld"><div class="cmp-rows" id="cmpRowsOld"></div></div>
+      <div class="cmp-pane new" id="cmpPaneNew"><div class="cmp-rows" id="cmpRowsNew"></div></div>
       <div class="cmp-loading" id="cmpLoading">正在读取两个版本的文件内容…</div>
     </div>
     <div class="cmp-tip" id="cmpTip">差异行已标出色块：删除（红）、新增（绿）、修改（黄底 + 行内标红的旧内容 / 标绿的新内容）</div>

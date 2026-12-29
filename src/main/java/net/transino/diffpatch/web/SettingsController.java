@@ -9,7 +9,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -41,6 +43,9 @@ public class SettingsController {
         data.put("defaultIgnoreClassCompileNoise", settingsService.isDefaultIgnoreClassCompileNoise());
         data.put("ignoreConcatCompileNoise", settingsService.isIgnoreConcatCompileNoise());
         data.put("defaultIgnoreConcatCompileNoise", settingsService.isDefaultIgnoreConcatCompileNoise());
+        data.put("configExtensionCandidates", settingsService.getConfigExtensionCandidates());
+        data.put("excludedExtensions", settingsService.getExcludedExtensions());
+        data.put("defaultExcludedExtensions", settingsService.getDefaultExcludedExtensions());
         data.put("pickerMode", settingsService.getPickerMode());
         data.put("defaultPickerMode", settingsService.getDefaultPickerMode());
         data.put("settingsFile", settingsService.getSettingsFile().toString());
@@ -57,9 +62,10 @@ public class SettingsController {
             Boolean ignoreClassCompileNoise = toBoolean(payload.get("ignoreClassCompileNoise"));
             Boolean ignoreConcatCompileNoise = toBoolean(payload.get("ignoreConcatCompileNoise"));
             String pickerMode = payload.get("pickerMode") == null ? null : String.valueOf(payload.get("pickerMode"));
+            List<String> excludedExtensions = toStringList(payload.get("excludedExtensions"));
 
             settingsService.updateSettings(ignoreLineEndings, manifestEnabled,
-                    ignoreClassCompileNoise, ignoreConcatCompileNoise, pickerMode);
+                    ignoreClassCompileNoise, ignoreConcatCompileNoise, pickerMode, excludedExtensions);
 
             Map<String, Object> data = new LinkedHashMap<String, Object>();
             data.put("maxPatchFiles", settingsService.getMaxPatchFiles());
@@ -68,12 +74,36 @@ public class SettingsController {
             data.put("textExtensions", settingsService.getTextExtensions());
             data.put("ignoreClassCompileNoise", settingsService.isIgnoreClassCompileNoise());
             data.put("ignoreConcatCompileNoise", settingsService.isIgnoreConcatCompileNoise());
+            data.put("excludedExtensions", settingsService.getExcludedExtensions());
             data.put("pickerMode", settingsService.getPickerMode());
             return ApiResponse.ok(data, "设置已保存");
         } catch (Exception e) {
             log.warn("保存设置失败: {}", e.getMessage());
             return ApiResponse.fail(e.getMessage());
         }
+    }
+
+    /**
+     * 页面上传的「排除后缀」勾选结果：数组 / 逗号分隔字符串都认，null 表示这一项不改。
+     */
+    private List<String> toStringList(Object raw) {
+        if (raw == null) {
+            return null;
+        }
+        List<String> result = new ArrayList<String>();
+        if (raw instanceof List) {
+            for (Object item : (List<?>) raw) {
+                if (item != null) {
+                    result.add(String.valueOf(item));
+                }
+            }
+            return result;
+        }
+        String text = String.valueOf(raw).trim();
+        if (text.isEmpty()) {
+            return result;
+        }
+        return new ArrayList<String>(java.util.Arrays.asList(text.split("[,，\\s]+")));
     }
 
     private Boolean toBoolean(Object raw) {

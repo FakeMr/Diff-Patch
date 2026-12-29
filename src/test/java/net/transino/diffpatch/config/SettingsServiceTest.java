@@ -102,4 +102,34 @@ class SettingsServiceTest {
         // 改回默认，避免影响其它测试类
         settingsService.updateSettings(null, null, false, false, "local");
     }
+
+    @Test
+    @Order(4)
+    void excludedConfigExtensionsCanBeSavedAndMatched() throws Exception {
+        // 候选项只认 application.yml 的 config-extensions
+        assertThat(settingsService.getConfigExtensionCandidates())
+                .contains("properties", "yml", "yaml", "conf", "ini");
+        // 默认一个都不排除
+        assertThat(settingsService.getExcludedExtensions()).isEmpty();
+        assertThat(settingsService.isExcludedByConfigExtension("WEB-INF/classes/config.properties")).isFalse();
+
+        // 保存时容错：带点、大写、混在一个字符串里都能归一化
+        settingsService.updateSettings(null, null, null, null, null,
+                java.util.Arrays.asList(".Properties", "YML", "conf,cfg"));
+        assertThat(settingsService.getExcludedExtensions())
+                .containsExactly("properties", "yml", "conf", "cfg");
+        assertThat(settingsService.isExcludedByConfigExtension("WEB-INF/classes/config.properties")).isTrue();
+        assertThat(settingsService.isExcludedByConfigExtension("conf/application.yml")).isTrue();
+        assertThat(settingsService.isExcludedByConfigExtension("WEB-INF/web.xml")).isFalse();
+        // 没有后缀的文件（如 Dockerfile）不会被误判
+        assertThat(settingsService.isExcludedByConfigExtension("script/start")).isFalse();
+
+        String json = new String(Files.readAllBytes(settingsService.getSettingsFile()), "UTF-8");
+        assertThat(json).contains("excludedExtensions");
+
+        // 保存空列表 = 全部不排除
+        settingsService.updateSettings(null, null, null, null, null, new java.util.ArrayList<String>());
+        assertThat(settingsService.getExcludedExtensions()).isEmpty();
+        assertThat(settingsService.isExcludedByConfigExtension("a.properties")).isFalse();
+    }
 }

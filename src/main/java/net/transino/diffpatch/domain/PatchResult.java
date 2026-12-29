@@ -43,8 +43,17 @@ public class PatchResult {
 
     private int deletedCount;
 
-    /** 其中 jar 包版本升级的对数 */
+    /** 其中 jar 包版本变化的对数 */
     private int upgradedCount;
+
+    /** 版本变化里真正升版本的数量 */
+    private int jarUpgradeCount;
+
+    /** 版本变化里降版本的数量 */
+    private int jarDowngradeCount;
+
+    /** 命中设置里「排除配置文件后缀」、因此没放进补丁的文件数（只在清单里提示） */
+    private int excludedCount;
 
     private long unchangedCount;
 

@@ -68,3 +68,9 @@ diff-patch:
   excludes:
     - "**/*.iml"
     - "**/.idea/**"
+  # 「排除配置文件后缀」在设置弹框里可勾选的候选项（只认这里，可自行增删）。
+  # 勾选后：命中这些后缀的文件照常比对、照常出现在差异树里，但不会写进补丁，只在清单里单列一段提示，
+  # 因为这些文件（数据库连接、redis 地址、日志路径等）在真实部署环境里常被现场改过，直接覆盖会冲掉生产配置。
+  config-extensions: [properties, yml, yaml, conf, ini, toml, env, cfg]
+  # 上面候选项里默认勾选的（默认空 = 一个都不排除，谁都不影响）
+  exclude-config-extensions: []

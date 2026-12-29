@@ -57,12 +57,19 @@ public class TextDiffService {
             throw new IllegalArgumentException("该文件不在本次差异列表里：" + relative);
         }
         ChangeType type = change.getType();
-        if (type != ChangeType.MODIFIED) {
-            throw new IllegalArgumentException("只有「修改」的文本文件支持查看左右对照");
-        }
+        // 「已排除」的文件内容照样能看，按它被排除前的类型处理
+        ChangeType effective = type == ChangeType.EXCLUDED
+                ? (change.getExcludedFrom() == null ? ChangeType.DELETED : change.getExcludedFrom())
+                : type;
         PatchRequest request = task.getRequest();
         if (request == null) {
             throw new IllegalArgumentException("任务缺少来源信息，无法读取原文件");
+        }
+        if (effective == ChangeType.ADDED) {
+            return addedPreview(relative, request);
+        }
+        if (effective != ChangeType.MODIFIED) {
+            throw new IllegalArgumentException("只有「新增」「修改」的文本文件支持查看内容");
         }
 
         byte[] oldBytes = reader.read(request.getOldPath(), relative);
@@ -90,6 +97,7 @@ public class TextDiffService {
         DiffOutcome outcome = diffLines(oldLines, newLines);
 
         data.put("viewable", true);
+        data.put("mode", "modified");
         data.put("oldPath", change.getOldPath() == null ? relative : change.getOldPath());
         data.put("oldSize", oldBytes.length);
         data.put("newSize", newBytes.length);
@@ -99,6 +107,53 @@ public class TextDiffService {
         data.put("rows", outcome.rows);
         data.put("stats", outcome.stats);
         data.put("coarse", outcome.coarse);
+        return data;
+    }
+
+    /**
+     * 新增文件的预览：旧版本没有这个文件，只把新版本内容整篇列出来（单栏，全部标成「新增」）。
+     */
+    private Map<String, Object> addedPreview(String relative, PatchRequest request) throws IOException {
+        Map<String, Object> data = new LinkedHashMap<String, Object>();
+        data.put("path", relative);
+        data.put("mode", "added");
+
+        byte[] newBytes = reader.read(request.getNewPath(), relative);
+        if (!isText(relative, newBytes)) {
+            data.put("viewable", false);
+            data.put("message", "这个文件不是文本（或体积太大），只能看差异信息，无法预览内容");
+            return data;
+        }
+        if (newBytes.length > MAX_PREVIEW_BYTES) {
+            data.put("viewable", false);
+            data.put("message", "文件超过 2 MB，为免页面卡顿不做可视化预览，可直接打开原文件查看");
+            return data;
+        }
+        String[] newLines = splitLines(decode(newBytes));
+        if (newLines.length > MAX_PREVIEW_LINES) {
+            data.put("viewable", false);
+            data.put("message", "行数超过 " + MAX_PREVIEW_LINES + " 行，为免页面卡顿不做可视化预览");
+            return data;
+        }
+
+        List<Map<String, Object>> rows = new ArrayList<Map<String, Object>>();
+        for (int i = 0; i < newLines.length; i++) {
+            rows.add(new Row("add", null, i + 1, null, newLines[i]).toMap());
+        }
+        Map<String, Object> stats = new LinkedHashMap<String, Object>();
+        stats.put("added", newLines.length);
+        stats.put("removed", 0);
+        stats.put("modified", 0);
+
+        data.put("viewable", true);
+        data.put("newSize", newBytes.length);
+        data.put("oldSize", 0);
+        data.put("oldLineCount", 0);
+        data.put("newLineCount", newLines.length);
+        data.put("language", extensionOf(relative));
+        data.put("rows", rows);
+        data.put("stats", stats);
+        data.put("coarse", Boolean.FALSE);
         return data;
     }
 
@@ -114,7 +169,8 @@ public class TextDiffService {
         return null;
     }
 
-    private boolean isText(String relative, byte[] oldBytes, byte[] newBytes) {
+    /** 判断是否为可预览的文本：后缀命中「视为文本」→ 是；命中二进制后缀 → 否；其余按前 4KB 有没有 NUL 字节判断 */
+    private boolean isText(String relative, byte[]... contents) {
         String extension = extensionOf(relative);
         if (!extension.isEmpty()) {
             List<String> texts = settingsService.getTextExtensions();
@@ -125,10 +181,18 @@ public class TextDiffService {
                 return false;
             }
         }
-        if (oldBytes.length > 4L * 1024 * 1024 || newBytes.length > 4L * 1024 * 1024) {
-            return false;
+        for (byte[] bytes : contents) {
+            if (bytes == null) {
+                continue;
+            }
+            if (bytes.length > 4L * 1024 * 1024) {
+                return false;
+            }
+            if (hasNulByte(bytes)) {
+                return false;
+            }
         }
-        return !hasNulByte(oldBytes) && !hasNulByte(newBytes);
+        return true;
     }
 
     private boolean hasNulByte(byte[] bytes) {

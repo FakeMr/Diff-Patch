@@ -204,6 +204,7 @@
   .badge.MODIFIED { background: #eef3ff; color: var(--blue); }
   .badge.UPGRADED { background: #f1ecfd; color: #7c3aed; }
   .badge.DELETED { background: #fdecec; color: var(--red); }
+  .badge.EXCLUDED { background: #f1f3f7; color: #6b7a90; }
   .empty { padding: 24px; text-align: center; color: var(--muted); font-size: 13px; }
 
   .note { font-size: 12.5px; color: var(--muted); line-height: 1.75; margin: 14px 0 0; }
@@ -278,6 +279,19 @@
   .radio-item:has(input[type="radio"]:checked) {
     border-color: var(--blue); background: #f2f6ff;
   }
+  /* 「排除配置文件后缀」勾选组：一行放几个小胶囊 */
+  .ext-group { display: flex; flex-wrap: wrap; gap: 8px 10px; margin: 2px 0 6px; }
+  .ext-item {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px;
+    border: 1px solid var(--line); border-radius: 8px; background: #fbfcff;
+    font-size: 12.5px; font-family: var(--font); color: var(--text);
+    cursor: pointer; user-select: none; transition: border-color .15s, background .15s;
+  }
+  .ext-item:hover { border-color: #b9c8e6; }
+  .ext-item input[type="checkbox"] { width: 14px; height: 14px; margin: 0; accent-color: var(--blue); cursor: pointer; }
+  .ext-item:has(input[type="checkbox"]:checked) { border-color: var(--blue); background: #f2f6ff; color: #1b53c0; }
+  .stat.excl .v { color: #6b7a90; }
+  .tree-file.excluded .name { color: var(--muted); }
   #settingsModal .modal-card { max-width: 680px; max-height: 88vh; overflow: auto; }
   .modal-note {
     margin: 16px 0 0; padding: 10px 12px; border-radius: 10px;
@@ -367,6 +381,7 @@
   body.dark .badge.MODIFIED { background: #17253c; color: #9dbcff; }
   body.dark .badge.UPGRADED { background: #241f3d; color: #c4a7ff; }
   body.dark .badge.DELETED { background: #33191b; color: #f58080; }
+  body.dark .badge.EXCLUDED { background: #26303f; color: #9aa8bd; }
   body.dark .modal { background: rgba(3, 6, 12, .68); }
   body.dark .modal-card { background: var(--card); }
   body.dark .modal-close { color: #8b97ad; }
@@ -374,6 +389,10 @@
   body.dark .radio-item { background: #131b29; }
   body.dark .radio-item:hover { border-color: #3d4b68; }
   body.dark .radio-item:has(input[type="radio"]:checked) { background: #17253c; border-color: var(--blue); }
+  body.dark .ext-item { background: #131b29; }
+  body.dark .ext-item:hover { border-color: #3d4b68; }
+  body.dark .ext-item:has(input[type="checkbox"]:checked) { background: #17253c; border-color: var(--blue); color: #9dbcff; }
+  body.dark .stat.excl .v { color: #9aa8bd; }
   body.dark .modal-note { background: #2a2214; border-color: #4a3a1c; color: #e8c583; }
   body.dark .err-box { border-color: #5a2a2a; background: #2b1717; color: #ffb4b4; }
   body.dark .toast { background: #e7ecf7; color: #0e131f; }
