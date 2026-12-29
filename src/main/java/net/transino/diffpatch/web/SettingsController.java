@@ -9,9 +9,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 
 /**
@@ -39,9 +37,10 @@ public class SettingsController {
         data.put("manifestEnabled", settingsService.isManifestEnabled());
         data.put("defaultManifestEnabled", settingsService.isDefaultManifestEnabled());
         data.put("textExtensions", settingsService.getTextExtensions());
-        data.put("defaultTextExtensions", settingsService.getDefaultTextExtensions());
         data.put("ignoreClassCompileNoise", settingsService.isIgnoreClassCompileNoise());
         data.put("defaultIgnoreClassCompileNoise", settingsService.isDefaultIgnoreClassCompileNoise());
+        data.put("ignoreConcatCompileNoise", settingsService.isIgnoreConcatCompileNoise());
+        data.put("defaultIgnoreConcatCompileNoise", settingsService.isDefaultIgnoreConcatCompileNoise());
         data.put("pickerMode", settingsService.getPickerMode());
         data.put("defaultPickerMode", settingsService.getDefaultPickerMode());
         data.put("settingsFile", settingsService.getSettingsFile().toString());
@@ -52,15 +51,15 @@ public class SettingsController {
     public ApiResponse<Map<String, Object>> save(@RequestBody Map<String, Object> body) {
         try {
             Map<String, Object> payload = body == null ? new LinkedHashMap<String, Object>() : body;
-            // 最大补丁文件数量不从页面改：payload 里即使带了 maxPatchFiles 也直接忽略，始终用 application.yml
+            // 最大补丁文件数量、视为文本的后缀不从页面改：payload 里带了也直接忽略，始终用 application.yml
             Boolean ignoreLineEndings = toBoolean(payload.get("ignoreLineEndings"));
             Boolean manifestEnabled = toBoolean(payload.get("manifestEnabled"));
-            List<String> textExtensions = toList(payload.get("textExtensions"));
             Boolean ignoreClassCompileNoise = toBoolean(payload.get("ignoreClassCompileNoise"));
+            Boolean ignoreConcatCompileNoise = toBoolean(payload.get("ignoreConcatCompileNoise"));
             String pickerMode = payload.get("pickerMode") == null ? null : String.valueOf(payload.get("pickerMode"));
 
-            settingsService.updateSettings(ignoreLineEndings, manifestEnabled, textExtensions,
-                    ignoreClassCompileNoise, pickerMode);
+            settingsService.updateSettings(ignoreLineEndings, manifestEnabled,
+                    ignoreClassCompileNoise, ignoreConcatCompileNoise, pickerMode);
 
             Map<String, Object> data = new LinkedHashMap<String, Object>();
             data.put("maxPatchFiles", settingsService.getMaxPatchFiles());
@@ -68,6 +67,7 @@ public class SettingsController {
             data.put("manifestEnabled", settingsService.isManifestEnabled());
             data.put("textExtensions", settingsService.getTextExtensions());
             data.put("ignoreClassCompileNoise", settingsService.isIgnoreClassCompileNoise());
+            data.put("ignoreConcatCompileNoise", settingsService.isIgnoreConcatCompileNoise());
             data.put("pickerMode", settingsService.getPickerMode());
             return ApiResponse.ok(data, "设置已保存");
         } catch (Exception e) {
@@ -94,22 +94,5 @@ public class SettingsController {
             return Boolean.FALSE;
         }
         throw new IllegalArgumentException("开关项只能是 true / false");
-    }
-
-    private List<String> toList(Object raw) {
-        if (raw == null) {
-            return null;
-        }
-        List<String> items = new ArrayList<String>();
-        if (raw instanceof List) {
-            for (Object item : (List<?>) raw) {
-                if (item != null) {
-                    items.add(String.valueOf(item));
-                }
-            }
-            return items;
-        }
-        items.add(String.valueOf(raw));
-        return items;
     }
 }

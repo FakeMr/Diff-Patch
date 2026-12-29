@@ -299,6 +299,67 @@ class ClassFileNoiseComparatorTest {
         return writer.toByteArray();
     }
 
+    @Test
+    void shouldFoldStringConcatOnlyWhenSwitchIsOn(@TempDir Path ignored) throws Exception {
+        // 一边按 append("日") + append("无数据") 拼，一边直接 append("日无数据")
+        Path oldClass = write("cat-old/Session.class", classBytesWithConcat(false));
+        Path newClass = write("cat-new/Session.class", classBytesWithConcat(true));
+
+        // 开关关闭：指令不同，算修改
+        assertThat(ClassFileNoiseComparator.sameIgnoringCompileNoise(oldClass, newClass, false)).isFalse();
+        // 开关打开：拼出来的文案一样，算编译噪音
+        assertThat(ClassFileNoiseComparator.sameIgnoringCompileNoise(oldClass, newClass, true)).isTrue();
+    }
+
+    @Test
+    void shouldNotFoldDifferentText(@TempDir Path ignored) throws Exception {
+        // 文案真的变了（日无数据 / 日有数据），折叠也不能放过
+        Path oldClass = write("txt-old/Session.class", classBytesWithFixedConcat("日无数据"));
+        Path newClass = write("txt-new/Session.class", classBytesWithFixedConcat("日有数据"));
+
+        assertThat(ClassFileNoiseComparator.sameIgnoringCompileNoise(oldClass, newClass, true)).isFalse();
+    }
+
+    private byte[] classBytesWithConcat(boolean merged) {
+        return classBytesWithConcat(merged ? "日无数据" : null);
+    }
+
+    /** merged 为 null 时输出 append("日") + append("无数据")，否则输出一次 append(merged) */
+    private byte[] classBytesWithConcat(String merged) {
+        ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+        writer.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, CLASS_NAME, null,
+                "java/lang/Object", null);
+        MethodVisitor method = writer.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC,
+                "message", "()Ljava/lang/String;", null, null);
+        method.visitCode();
+        method.visitTypeInsn(Opcodes.NEW, "java/lang/StringBuilder");
+        method.visitInsn(Opcodes.DUP);
+        method.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/lang/StringBuilder", "<init>", "()V", false);
+        if (merged == null) {
+            method.visitLdcInsn("日");
+            method.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/StringBuilder", "append",
+                    "(Ljava/lang/String;)Ljava/lang/StringBuilder;", false);
+            method.visitLdcInsn("无数据");
+            method.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/StringBuilder", "append",
+                    "(Ljava/lang/String;)Ljava/lang/StringBuilder;", false);
+        } else {
+            method.visitLdcInsn(merged);
+            method.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/StringBuilder", "append",
+                    "(Ljava/lang/String;)Ljava/lang/StringBuilder;", false);
+        }
+        method.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "java/lang/StringBuilder", "toString",
+                "()Ljava/lang/String;", false);
+        method.visitInsn(Opcodes.ARETURN);
+        method.visitMaxs(0, 0);
+        method.visitEnd();
+        writer.visitEnd();
+        return writer.toByteArray();
+    }
+
+    private byte[] classBytesWithFixedConcat(String text) {
+        return classBytesWithConcat(text);
+    }
+
     private Path write(String relative, byte[] bytes) throws Exception {        Path file = tempDir.resolve(relative);
         Files.createDirectories(file.getParent());
         Files.write(file, bytes);

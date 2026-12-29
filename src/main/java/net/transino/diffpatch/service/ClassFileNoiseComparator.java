@@ -59,18 +59,26 @@ public final class ClassFileNoiseComparator {
      * 解析失败（例如加了壳、非标准 class）一律返回 false，交由逐字节比对兜底。
      */
     public static boolean sameIgnoringCompileNoise(Path left, Path right) {
+        return sameIgnoringCompileNoise(left, right, false);
+    }
+
+    /**
+     * 同上，额外可选「折叠字符串拼接写法」：{@code append("A") + append("B")} 与 {@code append("AB")} 视为等价。
+     * 这类差异是 javac 折叠相邻字符串常量的方式不同，拼出来的文案完全一样，运行时看不出区别。
+     */
+    public static boolean sameIgnoringCompileNoise(Path left, Path right, boolean foldStringConcat) {
         try {
             byte[] leftBytes = Files.readAllBytes(left);
             byte[] rightBytes = Files.readAllBytes(right);
-            return canonicalize(leftBytes).equals(canonicalize(rightBytes));
+            return canonicalize(leftBytes, foldStringConcat).equals(canonicalize(rightBytes, foldStringConcat));
         } catch (IOException | RuntimeException e) {
             return false;
         }
     }
 
-    private static String canonicalize(byte[] classBytes) {
+    private static String canonicalize(byte[] classBytes, boolean foldStringConcat) {
         ClassReader reader = new ClassReader(classBytes);
-        CanonicalClassVisitor visitor = new CanonicalClassVisitor();
+        CanonicalClassVisitor visitor = new CanonicalClassVisitor(foldStringConcat);
         reader.accept(visitor, ClassReader.SKIP_FRAMES);
         return visitor.render();
     }
@@ -84,6 +92,13 @@ public final class ClassFileNoiseComparator {
 
     /** javac 给私有成员生成的访问桥：access$000，序号随成员顺序变 */
     private static final Pattern ACCESSOR_METHOD = Pattern.compile("^access\\$\\d+$");
+
+    /** 规范化文本里 ldc 行的前缀 */
+    private static final String LDC_PREFIX = "  ldc|";
+
+    /** StringBuilder.append(String) 在规范化文本里的样子（拼接折叠要用） */
+    private static final String SB_APPEND_STRING =
+            "  call|182|java/lang/StringBuilder|append|(Ljava/lang/String;)Ljava/lang/StringBuilder;|false\n";
 
     /**
      * 把 javac 自己起的合成方法名里的序号抹掉：{@code lambda$foo$12} 和 {@code lambda$foo$0} 视为同一个方法。
@@ -183,8 +198,12 @@ public final class ClassFileNoiseComparator {
         /** 字段与方法各成一块，最后按块排序后再拼：成员在 class 里的先后顺序不算差异 */
         private final List<String> blocks = new ArrayList<String>();
 
-        CanonicalClassVisitor() {
+        /** 是否折叠字符串拼接写法差异（append("A")+append("B") ↔ append("AB")） */
+        private final boolean foldStringConcat;
+
+        CanonicalClassVisitor(boolean foldStringConcat) {
             super(Opcodes.ASM9);
+            this.foldStringConcat = foldStringConcat;
         }
 
         String render() {
@@ -267,7 +286,7 @@ public final class ClassFileNoiseComparator {
                     .append(safe(descriptor)).append('|').append(safe(signature)).append('|')
                     .append(join(exceptions)).append('\n');
             final boolean synthetic = (access & Opcodes.ACC_SYNTHETIC) != 0;
-            return new CanonicalMethodVisitor(block, synthetic) {
+            return new CanonicalMethodVisitor(block, synthetic, foldStringConcat) {
                 @Override
                 public void visitEnd() {
                     block.append(render());
@@ -288,12 +307,16 @@ public final class ClassFileNoiseComparator {
         /** 合成方法（lambda 体、访问桥）：它们的局部变量表只是调试信息，运行时没人读 */
         private final boolean synthetic;
 
+        /** 是否折叠字符串拼接写法差异 */
+        private final boolean foldStringConcat;
+
         private final Map<Label, Integer> labels = new IdentityHashMap<Label, Integer>();
 
-        CanonicalMethodVisitor(StringBuilder builder, boolean synthetic) {
+        CanonicalMethodVisitor(StringBuilder builder, boolean synthetic, boolean foldStringConcat) {
             super(Opcodes.ASM9);
             this.builder = builder;
             this.synthetic = synthetic;
+            this.foldStringConcat = foldStringConcat;
         }
 
         private void add(String line) {
@@ -312,18 +335,63 @@ public final class ClassFileNoiseComparator {
 
         /** 收尾：把片段拼成文本；没被任何跳转 / 异常表引用的标签直接丢掉（只为局部变量表范围服务） */
         String render() {
-            StringBuilder out = new StringBuilder(1024);
+            List<String> lines = new ArrayList<String>(parts.size());
             for (Object part : parts) {
                 if (part instanceof Label) {
                     Integer id = labels.get(part);
                     if (id != null) {
-                        out.append("  label|").append(id).append('\n');
+                        lines.add("  label|" + id + "\n");
                     }
                 } else {
-                    out.append((String) part);
+                    lines.add((String) part);
                 }
             }
+            if (foldStringConcat) {
+                lines = foldRepeatedAppends(lines);
+            }
+            StringBuilder out = new StringBuilder(1024);
+            for (String line : lines) {
+                out.append(line);
+            }
             return out.toString();
+        }
+
+        /**
+         * 折叠相邻的字符串拼接：{@code ldc "日"; append(String); ldc "无数据"; append(String)}
+         * 等价于 {@code ldc "日无数据"; append(String)} —— 拼出来的文案一样，只是 javac 折叠常量的方式不同。
+         * 只认紧挨着的 ldc + StringBuilder.append(String)，中间夹了标签 / 别的指令就不动。
+         */
+        private static List<String> foldRepeatedAppends(List<String> lines) {
+            List<String> result = new ArrayList<String>(lines);
+            boolean changed = true;
+            while (changed) {
+                changed = false;
+                for (int i = 0; i + 3 < result.size(); i++) {
+                    String first = result.get(i);
+                    String second = result.get(i + 2);
+                    if (!isStringConstant(first) || !SB_APPEND_STRING.equals(result.get(i + 1))) {
+                        continue;
+                    }
+                    if (!isStringConstant(second) || !SB_APPEND_STRING.equals(result.get(i + 3))) {
+                        continue;
+                    }
+                    String merged = "  ldc|" + first.substring(LDC_PREFIX.length(), first.length() - 1)
+                            + second.substring(LDC_PREFIX.length(), second.length() - 1) + "\n";
+                    result.subList(i, i + 4).clear();
+                    result.add(i, merged);
+                    result.add(i + 1, SB_APPEND_STRING);
+                    changed = true;
+                    break;
+                }
+            }
+            return result;
+        }
+
+        /** 文本里的 ldc 行：不能确定类型，但只要后面紧跟 append(String) 就一定是字符串常量 */
+        private static boolean isStringConstant(String line) {
+            return line.startsWith(LDC_PREFIX) && line.endsWith("\n")
+                    // 常量里带换行的少见，出现就不折叠，避免按行处理时串行
+                    && line.indexOf('\n') == line.length() - 1;
         }
 
         @Override

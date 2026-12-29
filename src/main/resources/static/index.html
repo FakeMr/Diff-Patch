@@ -190,16 +190,18 @@
 
     <label class="switch-line">
       <input type="checkbox" id="ignoreClassNoise">
-      <span>忽略 .class 的编译差异（调试信息 / @Generated / 常量池顺序）</span>
+      <span>忽略 .class 的编译差异（调试信息 / @Generated / 常量池顺序 / lambda 序号）</span>
     </label>
     <div class="field-tip" id="classNoiseTip">application.yml 默认：关闭；开启后重新编译但字节码、常量、RUNTIME 注解都一致的 .class 不算修改</div>
 
-    <div class="field-label" style="margin-top:16px">视为文本的文件后缀</div>
-    <textarea id="textExt" class="settings-input" rows="3" placeholder="留空=使用 application.yml 里的默认列表"></textarea>
+    <label class="switch-line">
+      <input type="checkbox" id="ignoreConcatNoise">
+      <span>忽略字符串拼接写法差异（文案一样，只是常量分开拼）</span>
+    </label>
+    <div class="field-tip" id="concatNoiseTip">application.yml 默认：关闭；开启后 <code>append("日") + append("无数据")</code> 与 <code>append("日无数据")</code> 这类拼法不同但结果相同的 .class 不算修改（需先开启上一项）</div>
+
+    <div class="field-label" style="margin-top:16px">视为文本的文件后缀（只读，改 application.yml）</div>
     <div class="field-tip" id="textExtTip"></div>
-    <div class="field-line" style="margin-top:8px">
-      <button class="mini" id="btnResetExt" type="button">恢复默认（application.yml）</button>
-    </div>
 
     <div class="err-box" id="settingsErr"></div>
     <div class="modal-actions">

@@ -87,13 +87,15 @@ java -jar target\diff-patch.jar          # 启动，浏览器打开 http://local
 - **忽略 .class 的编译差异**（开关，对应 `diff-patch.ignore-class-compile-noise`，默认关闭）：
   开着时，重新编译导致的调试信息、`@lombok.Generated`、常量池顺序这类**不影响运行**的区别不算修改；
   字节码指令、字符串等常量内容、RUNTIME 注解、参数名只要有一处变了，依旧算修改。详见下方「class 编译差异」。
-- **视为文本的文件后缀**（多行文本框，对应 `diff-patch.text-extensions`）：逗号或空格分隔、只写后缀（如 `html, css, setting`），
-  保存时自动去点号、转小写、去重。默认列表**明确写在 `application.yml` 里（共 56 项，见下方「可配置项」）**，
-  弹框里会把这份默认列表整段列出来；旁边有「恢复默认（application.yml）」按钮一键回填，
-  把文本框清空再保存同样等于恢复这份默认列表；`.class / .jar` 等二进制后缀始终逐字节比。
+- **忽略字符串拼接写法差异**（开关，对应 `diff-patch.ignore-concat-compile-noise`，默认关闭）：
+  在上一个开关打开的前提下再加一层，`append("日") + append("无数据")` 和 `append("日无数据")` 这种
+  「拼法不同、拼出来的文案一样」的 .class 也算没变（javac 折叠相邻常量的方式不同而已）。
+- **视为文本的文件后缀**：弹框里只**只读展示**当前列表，值只认 `application.yml` 的 `diff-patch.text-extensions`（共 56 项），
+  页面上不提供修改入口，改 yml 后重启生效；`.class / .jar` 等二进制后缀始终逐字节比。
 - 页面保存过的值优先于 `application.yml` 里的默认值，统一持久化在 `~/diff-patch/settings.json`
   （可用 `diff-patch.settings-file` 改路径）；**弹框最下面一行会把这份 json 的实际路径显示出来**，方便备份或手动清理。
-- **最大补丁文件数量不在设置弹框里**，只能改 `application.yml` 的 `diff-patch.default-max-patch-files`（默认 100），改完重启生效。
+- **最大补丁文件数量、视为文本的后缀不在设置弹框里改**，只认 `application.yml`（`diff-patch.default-max-patch-files` 默认 100、
+  `diff-patch.text-extensions`），改完重启生效。
   本次新增 + 修改的文件数超过该值时**不再生成补丁**，任务以失败结束并提示：
   `本次差异文件 N 个，超过最大补丁文件数量 M 个。如果补丁文件太多建议升级版本，或联系项目作者郏高阳。`
 - 页面上的所有提示（保存成功、参数校验、格式不符等）都显示在**页面顶部居中**，不再出现在屏幕底部。
@@ -258,6 +260,11 @@ java -jar target\diff-patch.jar          # 启动，浏览器打开 http://local
 >
 > 判断不只看文件大小：`.class` 字节不同就走结构比对，**哪怕新旧大小完全一样**（lambda 序号只差一位数字时经常这样）。
 
+再上一层的「忽略字符串拼接写法差异」（`ignore-concat-compile-noise`，默认关闭）会把
+`ldc "日"; append(String); ldc "无数据"; append(String)` 折叠成 `ldc "日无数据"; append(String)` 后再比，
+所以那种「源码里一句话拆成两段常量写、重新编译后被 javac 折成一段」的 .class 也不会再被当成修改。
+折叠只认紧挨着的 `StringBuilder.append(String)`，文案本身真的变了（`日无数据` → `日有数据`）依旧算修改。
+
 实际效果（用 `tools\build-demo.ps1` 生成的演示包实测）：`WEB-INF/classes/com/demo/AppConfig.class` 改了常量值，属于真差异，开关开或关都会进补丁；
 如果只是重新编译带来的行号表、`@lombok.Generated` 这类噪声，打开开关后按「未变化」处理，不占补丁名额，
 结果行里会显示「仅行分隔符不同已忽略」「忽略 class 编译差异」这样的计数（演示包里这类噪声为 0 个，所以显示 0）。
@@ -282,9 +289,9 @@ java -jar target\diff-patch.jar          # 启动，浏览器打开 http://local
 
 ## 可配置项（application.yml）
 
-其中 `ignore-line-endings` / `manifest-enabled` / `text-extensions` / `ignore-class-compile-noise` / `picker-mode`
+其中 `ignore-line-endings` / `manifest-enabled` / `ignore-class-compile-noise` / `ignore-concat-compile-noise` / `picker-mode`
 这 5 项只是**默认值**，页面「设置」里保存过之后以页面保存的值为准；
-**`default-max-patch-files` 是例外：页面上没有修改入口，永远以 `application.yml` 为准（改完重启生效）**。
+**`default-max-patch-files` 和 `text-extensions` 是例外：页面上没有修改入口（只读展示），永远以 `application.yml` 为准（改完重启生效）**。
 
 ```yaml
 diff-patch:
@@ -298,9 +305,11 @@ diff-patch:
   default-max-patch-files: 300
   # 比对文本文件时忽略行分隔符差异（CRLF / LF / CR 视为相同）
   ignore-line-endings: true
-  # 忽略 .class 的编译噪音（调试信息 / @lombok.Generated / 常量池顺序），默认关闭
+  # 忽略 .class 的编译噪音（调试信息 / @lombok.Generated / 常量池顺序 / lambda 序号），默认关闭
   ignore-class-compile-noise: false
-  # 视为文本的后缀（默认列表就写在这里，共 56 项；页面「设置」里可改，清空保存 = 回到这份列表）
+  # 连字符串拼接写法差异也当噪音（append("A")+append("B") 与 append("AB")），默认关闭
+  ignore-concat-compile-noise: false
+  # 视为文本的后缀（只认这里，页面「设置」里只读展示、不给改）
   text-extensions:
     [html, htm, xhtml, shtml, css, less, scss, js, jsx, ts, tsx, vue, json, map,
      jsp, jspx, jspf, tag, xml, xsd, dtd, tld, properties, setting, settings, prop,
@@ -327,8 +336,8 @@ diff-patch:
 | GET | `/api/patch/tasks/{id}/download` | 下载补丁 zip |
 | POST | `/api/patch/tasks/{id}/open` | 在资源管理器中打开补丁目录（`target`: `patchDir` / `zip`） |
 | GET | `/api/patch/tasks/{id}/text-diff?path=…` | **单个文本修改文件的左右对照数据**（点差异树里的「详情」时才调用）。`path` 必须在这条任务的 `changes` 里且 `type=MODIFIED`；返回 `viewable`（是否可对照）、`message`（不可对照的原因）、`oldSize` / `newSize`、`oldLineCount` / `newLineCount`、`rows`（每行 `type`=`same`/`del`/`add`/`mod`、`oldNo` / `newNo`、`oldText` / `newText`、`oldHunk` / `newHunk` 为行内变动区间）、`stats`（`added` / `removed` / `modified`）、`coarse` |
-| GET | `/api/settings` | 读取设置（当前值 + 各项的配置默认值：`ignoreLineEndings` / `defaultIgnoreLineEndings` / `manifestEnabled` / `defaultManifestEnabled` / `ignoreClassCompileNoise` / `defaultIgnoreClassCompileNoise` / `pickerMode` / `defaultPickerMode` / `textExtensions` / `defaultTextExtensions`；另有只读的 `maxPatchFiles` 便于页面展示「当前上限」，改不了） |
-| POST | `/api/settings` | 保存设置，body: `{ignoreLineEndings: bool, manifestEnabled: bool, ignoreClassCompileNoise: bool, pickerMode: "local"\|"browser", textExtensions: ["html","css"]}`；`textExtensions` 传空数组 = 恢复配置默认列表；带了 `maxPatchFiles` 也会被忽略（只认 yml） |
+| GET | `/api/settings` | 读取设置（当前值 + 各项的配置默认值：`ignoreLineEndings` / `defaultIgnoreLineEndings` / `manifestEnabled` / `defaultManifestEnabled` / `ignoreClassCompileNoise` / `defaultIgnoreClassCompileNoise` / `ignoreConcatCompileNoise` / `defaultIgnoreConcatCompileNoise` / `pickerMode` / `defaultPickerMode`；只读项 `maxPatchFiles`、`textExtensions` 便于页面展示，改不了） |
+| POST | `/api/settings` | 保存设置，body: `{ignoreLineEndings: bool, manifestEnabled: bool, ignoreClassCompileNoise: bool, ignoreConcatCompileNoise: bool, pickerMode: "local"\|"browser"}`；带了 `maxPatchFiles`、`textExtensions` 也会被忽略（只认 yml） |
 | POST | `/api/source/upload` | **仅服务器对比（`browser`）模式可用**。multipart：`kind`=`folder`/`archive`、`relativePaths[]`（与文件一一对应的相对路径）、`files[]`，返回 `{path, kind, fileCount, bytes, isDirectory}`，其中 `path` 直接填进新版 / 旧版来源 |
 
 ## 代码结构
@@ -399,7 +408,7 @@ pwsh -File tools\build-demo.ps1
 ```
 
 - `DiffPatchApplicationTests`：上下文、`/api/ping`、页面在 context-path 下可访问（地址按 `server.servlet.context-path` 拼）
-- `SettingsServiceTest`：各项默认值取自配置（用例里把最大补丁数量改成 `5` 验证），页面保存的开关 / 后缀能落盘；最大补丁数量只跟配置走、settings.json 里不会出现它
+- `SettingsServiceTest`：各项默认值取自配置（用例里把最大补丁数量改成 `5` 验证），页面保存的开关能落盘；最大补丁数量、视为文本的后缀只跟配置走，settings.json 里不会出现它们
 - `UploadStorageServiceTest`：文件夹上传按浏览器相对路径还原结构时**不会把根目录名重复嵌套**、单文件回退到 `upload` 目录、相对路径里的 `..` 和盘符被清洗、压缩包名保留且落在临时根目录内
 - `PatchGeneratorTest`：
   - 文件夹对文件夹：新增 / 修改 / 删除判定、补丁目录内容、zip 条目与清单

@@ -55,7 +55,10 @@ diff-patch:
   # 忽略 .class 的编译噪音：调试信息（行号/局部变量偏移）、@lombok.Generated、常量池顺序这类不影响运行的区别不算修改；
   # 字节码指令、字符串等常量内容、RUNTIME 注解、参数名只要有变化，依旧算修改。默认关闭（class 严格逐字节比）
   ignore-class-compile-noise: false
-  # 视为文本的后缀（比对时忽略 CRLF / LF 差异）。这里就是页面的默认列表，页面上改过之后以页面为准
+  # 在上面的基础上，连「字符串拼接写法差异」也当噪音：append("日")+append("无数据") 与 append("日无数据") 文案一样算没变。
+  # 对应页面「设置」里的开关，默认关闭
+  ignore-concat-compile-noise: false
+  # 视为文本的后缀（比对时忽略 CRLF / LF 差异、详情页做文本对照）。只认这里，页面「设置」里不再提供修改入口
   text-extensions: [html, htm, xhtml, shtml, css, less, scss, js, jsx, ts, tsx, vue, json, map,
                     jsp, jspx, jspf, tag, xml, xsd, dtd, tld, properties, setting, settings,
                     prop, props, preset, env, yml, yaml, txt, md, sql, tpl, tmpl, ftl, vm, java,

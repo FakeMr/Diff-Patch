@@ -552,14 +552,14 @@ class PatchGeneratorTest {
                     classBytes(true, "hello v2"));
 
             // 开关关闭（默认）：两个都算修改
-            settingsService.updateSettings(null, null, null, false, null);
+            settingsService.updateSettings(null, null, false, null, null);
             PatchResult off = patchGenerator.generate(requestOf(newDir, oldDir, tempDir.resolve("cls-out-off")),
                     tempDir.resolve("work10"), (phase, current, total, message) -> { });
             assertThat(off.getModifiedCount()).isEqualTo(2);
             assertThat(off.getClassNoiseIgnoredCount()).isZero();
 
             // 开关打开：只剩真正改了常量那个，另一个按未变化忽略
-            settingsService.updateSettings(null, null, null, true, null);
+            settingsService.updateSettings(null, null, true, null, null);
             PatchResult on = patchGenerator.generate(requestOf(newDir, oldDir, tempDir.resolve("cls-out-on")),
                     tempDir.resolve("work11"), (phase, current, total, message) -> { });
             assertThat(on.getModifiedCount()).isEqualTo(1);
@@ -571,7 +571,7 @@ class PatchGeneratorTest {
             assertThat(Paths.get(on.getPatchDir())
                     .resolve("WEB-INF/classes/com/demo/RealChange.class")).exists();
         } finally {
-            settingsService.updateSettings(null, null, null, originalSwitch, null);
+            settingsService.updateSettings(null, null, originalSwitch, null, null);
         }
     }
 
@@ -590,7 +590,7 @@ class PatchGeneratorTest {
             assertThat(Files.size(oldClass)).isEqualTo(Files.size(newClass));
             assertThat(Files.readAllBytes(oldClass)).isNotEqualTo(Files.readAllBytes(newClass));
 
-            settingsService.updateSettings(null, null, null, true, null);
+            settingsService.updateSettings(null, null, true, null, null);
             PatchResult result = patchGenerator.generate(requestOf(newDir, oldDir, tempDir.resolve("same-out")),
                     tempDir.resolve("work12"), (phase, current, total, message) -> { });
 
@@ -598,7 +598,7 @@ class PatchGeneratorTest {
             assertThat(result.getClassNoiseIgnoredCount()).isEqualTo(1);
             assertThat(result.getChanges()).isEmpty();
         } finally {
-            settingsService.updateSettings(null, null, null, originalSwitch, null);
+            settingsService.updateSettings(null, null, originalSwitch, null, null);
         }
     }
 

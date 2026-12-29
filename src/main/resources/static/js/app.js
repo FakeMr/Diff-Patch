@@ -533,10 +533,9 @@
     });
   }
 
-  // ---------------- 设置弹框（最大补丁文件数量不走页面设置，只认 application.yml）
+  // ---------------- 设置弹框（最大补丁文件数量、文本后缀不走页面设置，只认 application.yml）
   function openSettings() {
     var settings = state.settings || {};
-    var defaults = settings.defaultTextExtensions || [];
     $("ignoreEol").checked = !!settings.ignoreLineEndings;
     $("eolTip").textContent = "application.yml 默认：" + (settings.defaultIgnoreLineEndings ? "开启" : "关闭")
       + "；开启后只是换了行尾的文本文件不算修改、不会进补丁";
@@ -546,15 +545,20 @@
     $("ignoreClassNoise").checked = !!settings.ignoreClassCompileNoise;
     $("classNoiseTip").textContent = "application.yml 默认："
       + (settings.defaultIgnoreClassCompileNoise ? "开启" : "关闭")
-      + "；开启后重新编译但字节码、常量内容、RUNTIME 注解都一致的 .class 不算修改（调试信息、@Generated、常量池顺序不影响运行）";
+      + "；开启后重新编译但字节码、常量内容、RUNTIME 注解都一致的 .class 不算修改"
+      + "（调试信息、@Generated、常量池顺序、字段方法先后顺序、lambda 合成方法序号都不影响运行）";
+    $("ignoreConcatNoise").checked = !!settings.ignoreConcatCompileNoise;
+    $("concatNoiseTip").textContent = "application.yml 默认："
+      + (settings.defaultIgnoreConcatCompileNoise ? "开启" : "关闭")
+      + "；开启后 append(\"日\")+append(\"无数据\") 与 append(\"日无数据\") 这类拼法不同、结果相同的 .class 不算修改（需先开启上一项）";
     setPickerModeRadio(settings.pickerMode || "local");
     $("pickerModeTip").textContent = "application.yml 默认：" + (settings.defaultPickerMode === "browser"
       ? "服务器对比" : "本机对比")
       + "；本机对比直接选本机真实路径（不上传、最快）；服务器对比是页面把文件夹 / 压缩包上传到服务器（jar 所在目录下的 uploads）后比对，上传目录启动时会清理超过 24 小时的内容";
-    $("textExt").value = (settings.textExtensions || []).join(", ");
-    $("textExtTip").textContent = defaults.length
-      ? "默认列表来自 application.yml（共 " + defaults.length + " 项）：" + defaults.join("、")
-        + "。用逗号或空格分隔，只写后缀；清空后保存即恢复这份默认；.class / .jar 等二进制后缀始终逐字节比"
+    var texts = settings.textExtensions || [];
+    $("textExtTip").innerHTML = texts.length
+      ? "当前列表来自 application.yml（共 " + texts.length + " 项）：" + escapeHtml(texts.join("、"))
+        + "。改 application.yml 的 <code>diff-patch.text-extensions</code> 后重启生效；.class / .jar 等二进制始终逐字节比"
       : "application.yml 里没有配置文本后缀，未列出的文件按内容判断（前 4KB 无 NUL 字节当作文本）";
     renderSettingsFileTip();
     $("settingsErr").className = "err-box";
@@ -571,7 +575,7 @@
     var file = (state.settings && state.settings.settingsFile) || "";
     $("settingsFileTip").innerHTML = file
       ? "页面配置保存在 " + "<code>" + escapeHtml(file) + "</code>"
-        + "（对比模式、忽略行分隔符、清单、忽略 class 编译差异、文本后缀；最大补丁文件数量只认 application.yml）"
+        + "（对比模式、忽略行分隔符、清单、忽略 class 编译差异、拼接写法差异；最大补丁文件数量与文本后缀只认 application.yml）"
       : "页面配置保存在服务端的 settings.json，路径由 application.yml 的 <code>diff-patch.settings-file</code> 决定";
   }
 
@@ -585,16 +589,6 @@
     try { localStorage.setItem("diff-patch-theme", dark ? "dark" : "light"); } catch (e) { /* 忽略 */ }
   }
 
-  // 后缀输入框：支持逗号 / 空格分隔，去前导点和空格，转小写
-  function parseExtensions(text) {
-    var result = [];
-    String(text || "").split(/[,，\s]+/).forEach(function (part) {
-      var value = part.trim().replace(/^\.+/, "").toLowerCase();
-      if (value && result.indexOf(value) === -1) { result.push(value); }
-    });
-    return result;
-  }
-
   function saveSettings() {
     var btn = $("btnSaveSettings");
     btn.disabled = true;
@@ -605,8 +599,8 @@
         ignoreLineEndings: $("ignoreEol").checked,
         manifestEnabled: $("manifestOn").checked,
         ignoreClassCompileNoise: $("ignoreClassNoise").checked,
-        pickerMode: getPickerModeRadio(),
-        textExtensions: parseExtensions($("textExt").value)
+        ignoreConcatCompileNoise: $("ignoreConcatNoise").checked,
+        pickerMode: getPickerModeRadio()
       })
     }).then(function (r) { return r.json(); }).then(function (res) {
       btn.disabled = false;
@@ -619,6 +613,7 @@
       state.settings.ignoreLineEndings = res.data.ignoreLineEndings;
       state.settings.manifestEnabled = res.data.manifestEnabled;
       state.settings.ignoreClassCompileNoise = res.data.ignoreClassCompileNoise;
+      state.settings.ignoreConcatCompileNoise = res.data.ignoreConcatCompileNoise;
       if (res.data.pickerMode) { state.settings.pickerMode = res.data.pickerMode; }
       applyPickerMode();
       state.settings.textExtensions = res.data.textExtensions;
@@ -739,10 +734,6 @@
     $("btnCloseSettings").onclick = closeSettings;
     $("btnCancelSettings").onclick = closeSettings;
     $("btnSaveSettings").onclick = saveSettings;
-    $("btnResetExt").onclick = function () {
-      var defaults = (state.settings && state.settings.defaultTextExtensions) || [];
-      $("textExt").value = defaults.join(", ");
-    };
     // 设置弹框只允许用 × / 取消 / 保存关闭，点旁边空白不关，避免误操作丢配置
     $("settingsModal").onclick = function (e) {
       if (e.target === this) { e.stopPropagation(); }

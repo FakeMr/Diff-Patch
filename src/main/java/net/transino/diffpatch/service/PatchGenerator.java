@@ -555,7 +555,8 @@ public class PatchGenerator {
             return CompareResult.SAME_BY_LINE_ENDINGS;
         }
         if (settingsService.isIgnoreClassCompileNoise() && isClassFile(relative)
-                && ClassFileNoiseComparator.sameIgnoringCompileNoise(left, right)) {
+                && ClassFileNoiseComparator.sameIgnoringCompileNoise(left, right,
+                        settingsService.isIgnoreConcatCompileNoise())) {
             return CompareResult.SAME_BY_CLASS_NOISE;
         }
         return CompareResult.DIFFERENT;
