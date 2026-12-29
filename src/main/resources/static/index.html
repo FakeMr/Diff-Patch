@@ -103,21 +103,6 @@
       <div class="stat bytes"><div class="k">补丁包大小</div><div class="v" id="sSize">-</div></div>
     </div>
 
-    <div class="pathbox" id="boxPatchDir">
-      <div class="k">补丁目录</div>
-      <div class="v" id="rPatchDir">-</div>
-    </div>
-    <div class="pathbox" id="boxZip">
-      <div class="k">补丁压缩包（可直接保存发布）</div>
-      <div class="v" id="rZip">-</div>
-    </div>
-
-    <div class="actions" id="resultActions">
-      <a class="btn" id="btnDownload" href="#">下载 zip</a>
-      <button id="btnOpenDir">打开补丁目录</button>
-      <button id="btnOpenOut">打开输出目录</button>
-    </div>
-
     <div class="make-patch" id="makePatchBox">
       <div class="make-patch-head">按当前的排除结果生成补丁</div>
       <div class="make-patch-fields">
@@ -138,6 +123,22 @@
       <p class="hint" style="margin:8px 0 0">补丁目录内只包含新增和修改的文件，目录结构与来源保持一致；删除的文件只列清单，不会从旧版本里删除。输出为 <code>&lt;名称&gt;-时间戳</code> 的目录 + 同名 zip。</p>
     </div>
     <button class="primary" id="btnMakePatch">生成补丁</button>
+
+    <div class="actions" id="resultActions">
+      <a class="btn btn-download" id="btnDownload" href="#">下载补丁文件</a>
+      <button id="btnOpenDir">打开补丁目录</button>
+      <button id="btnOpenOut">打开输出目录</button>
+      <span class="stale-tip" id="staleTip">排除结果已改，点上面的「重新生成补丁」后再下载</span>
+    </div>
+
+    <div class="pathbox" id="boxPatchDir">
+      <div class="k">补丁目录</div>
+      <div class="v" id="rPatchDir">-</div>
+    </div>
+    <div class="pathbox" id="boxZip">
+      <div class="k">补丁压缩包（下载的就是它，可直接保存发布）</div>
+      <div class="v" id="rZip">-</div>
+    </div>
 
     <div class="tabs">
       <button class="tab active" data-tab="changed">新增 / 修改 / 版本变化 <span id="tabCountChanged">(0)</span></button>

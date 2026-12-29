@@ -1,5 +1,6 @@
 package net.transino.diffpatch.config;
 
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.MethodOrderer;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
@@ -131,5 +132,11 @@ class SettingsServiceTest {
         settingsService.updateSettings(null, null, null, null, null, new java.util.ArrayList<String>());
         assertThat(settingsService.getExcludedExtensions()).isEmpty();
         assertThat(settingsService.isExcludedByConfigExtension("a.properties")).isFalse();
+    }
+
+    /** 跑完把这个测试专用设置文件删掉：留着会被下一次不 clean 的 test 跑进来当「页面保存过的值」，默认值断言就假失败 */
+    @AfterAll
+    static void cleanTestSettingsFile() throws Exception {
+        Files.deleteIfExists(java.nio.file.Paths.get("target/test-config-settings.json"));
     }
 }

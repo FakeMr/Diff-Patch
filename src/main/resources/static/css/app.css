@@ -146,13 +146,30 @@
     font-family: var(--font); font-size: 12.5px; color: #23408b;
     word-break: break-all; line-height: 1.6;
   }
-  .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 18px; }
+  .actions { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin: 12px 0 14px; }
   .actions a.btn {
     display: inline-flex; align-items: center; height: 42px; padding: 0 16px;
     border-radius: 10px; font-size: 13.5px; font-weight: 600; text-decoration: none;
     border: 1px solid #cdddfd; background: #f4f8ff; color: var(--blue);
   }
   .actions a.btn:hover { background: #e8f0ff; }
+  /* 「下载补丁文件」是这一步的主要动作，做成实心蓝、比旁边两个按钮更显眼 */
+  .actions a.btn-download {
+    height: 46px; padding: 0 22px; font-size: 14.5px; color: #fff; border: 0;
+    background: linear-gradient(135deg, var(--blue), #5d94ff);
+    box-shadow: 0 8px 20px rgba(47, 111, 237, .26);
+  }
+  .actions a.btn-download::before {
+    content: "⤓"; margin-right: 8px; font-size: 16px; line-height: 1;
+  }
+  .actions a.btn-download:hover { background: linear-gradient(135deg, var(--blue-dark), #4b84f5); }
+  /* 排除改动之后，手里这份补丁已经不是最新的：把下载压成灰的，并说明要重新生成 */
+  .actions.stale a.btn-download {
+    background: #c6cfdf; box-shadow: none; color: #f4f7ff; pointer-events: none;
+  }
+  .stale-tip { display: none; font-size: 12.5px; color: #8a6410; }
+  .actions.stale .stale-tip { display: inline; }
+  .actions .stale-tip { padding: 4px 10px; border-radius: 8px; background: #fdf7e8; border: 1px solid #f3e3bd; }
 
   .tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--line); margin-bottom: 0; }
   .tab {
@@ -397,6 +414,13 @@
   body.dark .pathbox .v { color: #a8c3ff; }
   body.dark .actions a.btn { border-color: #33477a; background: #17233a; color: #9dbcff; }
   body.dark .actions a.btn:hover { background: #1e2c49; }
+  body.dark .actions a.btn.btn-download {
+    background: linear-gradient(135deg, #3a78f0, #5d94ff); color: #fff;
+    box-shadow: 0 8px 20px rgba(58, 120, 240, .3);
+  }
+  body.dark .actions a.btn.btn-download:hover { background: linear-gradient(135deg, #2f65db, #4b84f5); }
+  body.dark .actions.stale a.btn-download { background: #2b3549; box-shadow: none; color: #7d889d; }
+  body.dark .actions .stale-tip { background: #2a2418; border-color: #4a3f22; color: #e0bb6a; }
   body.dark .tab:hover { background: #1b2437; }
   body.dark .mini { background: #1b2334; color: var(--muted); }
   body.dark .mini:hover { background: #232d42; color: #9dbcff; border-color: #3d4b68; }

@@ -877,6 +877,55 @@ class PatchGeneratorTest {
         }
     }
 
+    @Test
+    void shouldNotCreateEmptyDirectoryWhenWholeDirExcluded() throws IOException {
+        Path oldDir = tempDir.resolve("emptydir-old");
+        Path newDir = tempDir.resolve("emptydir-new");
+        Path outDir = tempDir.resolve("emptydir-out");
+        Files.createDirectories(outDir);
+        write(oldDir.resolve("WEB-INF/lib/a.jar"), "a1");
+        write(newDir.resolve("WEB-INF/lib/a.jar"), "a2");
+        write(newDir.resolve("index.html"), "x");
+
+        // 把 WEB-INF/lib/ 整个目录排掉：补丁里只剩 index.html，不该留下一个空的 WEB-INF/lib
+        PatchRequest request = requestOf(newDir, oldDir, outDir);
+        request.setExcludedPaths(new ArrayList<String>(java.util.Arrays.asList("WEB-INF/lib/")));
+
+        PatchResult result = patchGenerator.generate(request, tempDir.resolve("work-emptydir"),
+                (phase, current, total, message) -> { });
+
+        assertThat(result.getPatchFileCount()).isEqualTo(1);
+        assertThat(result.getManualExcludedCount()).isEqualTo(1);
+
+        Path patchDir = Paths.get(result.getPatchDir());
+        assertThat(patchDir.resolve("index.html")).exists();
+        assertThat(patchDir.resolve("WEB-INF")).doesNotExist();
+        assertNoEmptyDirectories(patchDir);
+
+        // zip 里同样没有空目录对应的条目
+        try (java.util.zip.ZipFile zip = new java.util.zip.ZipFile(result.getZipFile())) {
+            List<String> names = new ArrayList<String>();
+            zip.stream().forEach(entry -> names.add(entry.getName()));
+            assertThat(names).contains("index.html");
+            assertThat(names).noneMatch(name -> name.startsWith("WEB-INF/"));
+        }
+    }
+
+    private void assertNoEmptyDirectories(Path root) throws IOException {
+        try (java.util.stream.Stream<Path> dirs = Files.walk(root)) {
+            for (Path dir : (Iterable<Path>) dirs.filter(Files::isDirectory)::iterator) {
+                if (dir.equals(root)) {
+                    continue;
+                }
+                try (java.util.stream.Stream<Path> children = Files.list(dir)) {
+                    assertThat(children.findAny().isPresent())
+                            .as("空目录不该留在补丁里: " + root.relativize(dir))
+                            .isTrue();
+                }
+            }
+        }
+    }
+
     private PatchRequest requestOf(Path newDir, Path oldDir, Path outDir) {
         PatchRequest request = new PatchRequest();
         request.setNewPath(newDir.toString());

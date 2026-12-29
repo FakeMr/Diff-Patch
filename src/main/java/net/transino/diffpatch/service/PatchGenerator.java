@@ -19,6 +19,7 @@ import java.io.BufferedOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.Charset;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -261,6 +262,9 @@ public class PatchGenerator {
                         upgraded, excludedConfig, excludedManual, jarUpgrade, jarDowngrade,
                         lineEndingIgnored, classNoiseIgnored);
             }
+
+            // 一个目录里的差异全被排掉了就不该在补丁里留空目录：从下往上清一遍
+            pruneEmptyDirectories(patchDir);
 
             progress.update("ZIP", 0, copied + (manifestFile == null ? 0 : 1), "压缩补丁包");
             zipDirectory(patchDir, zipFile, (current, total) -> progress.update("ZIP", current, total,
@@ -1089,6 +1093,27 @@ public class PatchGenerator {
         String direction = "upgrade".equals(change.getVersionDirection()) ? "升级"
                 : ("downgrade".equals(change.getVersionDirection()) ? "降级" : "版本号未变");
         return "  （" + oldVersion + " → " + newVersion + "，" + direction + "）";
+    }
+
+    /** 清掉补丁目录里的空目录（目录下的差异全被排掉时会出现），根目录本身保留 */
+    private void pruneEmptyDirectories(Path patchDir) throws IOException {
+        Files.walkFileTree(patchDir, new SimpleFileVisitor<Path>() {
+            @Override
+            public FileVisitResult postVisitDirectory(Path dir, IOException exc) throws IOException {
+                if (exc != null) {
+                    throw exc;
+                }
+                if (dir.equals(patchDir)) {
+                    return FileVisitResult.CONTINUE;
+                }
+                try (DirectoryStream<Path> stream = Files.newDirectoryStream(dir)) {
+                    if (!stream.iterator().hasNext()) {
+                        Files.delete(dir);
+                    }
+                }
+                return FileVisitResult.CONTINUE;
+            }
+        });
     }
 
     private void zipDirectory(Path sourceDir, Path zipFile, ZipProgressListener listener) throws IOException {

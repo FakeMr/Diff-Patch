@@ -18,7 +18,11 @@
   var state = { taskId: null, timer: null, result: null, tab: "changed", env: {}, settings: null,
     limitSummary: null, outputTouched: false, pickerUnavailable: false, popItems: [], popIndex: -1,
     // 页面上手动排除的路径：目录以 / 结尾；reIncluded 是「整目录排除后又单独恢复」的文件（优先级更高）
-    excluded: [], reIncluded: [], busy: false };
+    excluded: [], reIncluded: [], busy: false,
+    // 生成补丁后又在树上改了排除项 → 手里那份补丁就过期了，下载按钮先灰掉
+    productStale: false,
+    // 目录的展开 / 收起状态（按目录相对路径记），刷新列表时照原样还原，别让用户折好的目录又弹开
+    collapsed: {} };
   var $ = function (id) { return document.getElementById(id); };
 
   function toast(message, isError) {
@@ -287,6 +291,19 @@
     $("pMsg").textContent = message || "";
   }
 
+  /** 生成结果区（下载 / 打开目录 / 路径）只在真生成过补丁后出现；排除改动后就置为「过期」，免得下载到旧包 */
+  function refreshProductArea() {
+    var result = state.result;
+    var hasProduct = !!result && !result.preview && !!result.patchDir;
+    var stale = hasProduct && !!state.productStale;
+    $("resultActions").className = (hasProduct ? "actions" : "actions hidden") + (stale ? " stale" : "");
+    $("boxPatchDir").className = hasProduct ? "pathbox" : "pathbox hidden";
+    $("boxZip").className = hasProduct ? "pathbox" : "pathbox hidden";
+    $("btnDownload").href = hasProduct && !stale
+      ? "api/patch/tasks/" + state.taskId + "/download" : "#";
+    $("btnDownload").textContent = stale ? "重新生成后可下载" : "下载补丁文件";
+  }
+
   function poll(preview) {
     clearInterval(state.timer);
     state.timer = setInterval(function () {
@@ -340,6 +357,8 @@
     state.result = result;
     $("detailLine").className = "detail-line";
     state.limitSummary = null;
+    // 新的一次比对：目录展开状态重新来过（默认全展开）
+    state.collapsed = {};
     $("resultCard").className = "card result-card show";
     $("resultTitle").textContent = result.preview ? "差异结果（还没生成补丁）" : "差异结果";
     $("sAdded").textContent = num(result.addedCount);
@@ -353,13 +372,12 @@
 
     // 补丁产物只在「生成补丁」之后才有；文件差异阶段隐藏这些块，改展示「生成补丁」操作区
     var hasProduct = !result.preview && !!result.patchDir;
-    $("boxPatchDir").className = hasProduct ? "pathbox" : "pathbox hidden";
-    $("boxZip").className = hasProduct ? "pathbox" : "pathbox hidden";
-    $("resultActions").className = hasProduct ? "actions" : "actions hidden";
+    state.productStale = false;
     $("makePatchBox").className = "make-patch" + (hasProduct ? "" : " pending");
     $("btnMakePatch").textContent = hasProduct ? "重新生成补丁" : "生成补丁";
     $("rPatchDir").textContent = result.patchDir || "-";
     $("rZip").textContent = result.zipFile || "-";
+    refreshProductArea();
 
     // 服务端已按当前排除项生成过补丁时，把界面的排除状态同步成服务端那套（差异树里就是一条条「已排除」）
     if (!result.preview) {
@@ -388,7 +406,6 @@
       + (num(result.classNoiseIgnoredCount) > 0
         ? "　class 编译差异已忽略：" + num(result.classNoiseIgnoredCount) + " 个" : "");
 
-    $("btnDownload").href = "api/patch/tasks/" + state.taskId + "/download";
     $("filter").value = "";
     refreshStats();
     renderList();
@@ -535,6 +552,11 @@
 
   function afterExclusionChanged() {
     hideDiffPop();
+    // 已经生成过补丁、又改了排除项：手里那份 zip 就过期了，提示重新生成，别让人下载旧的
+    if (state.result && !state.result.preview && state.result.patchDir) {
+      state.productStale = true;
+    }
+    refreshProductArea();
     refreshStats();
     renderList();
   }
@@ -607,7 +629,9 @@
     Object.keys(node.dirs).sort(function (a, b) { return a.localeCompare(b, "zh"); }).forEach(function (name) {
       var child = node.dirs[name];
       var dirExcluded = isDirExcluded(child.path);
-      html += '<div class="tree-dir' + (dirExcluded ? " excluded" : "") + '" data-dir="' + escapeHtml(child.path) + '"' + indent + '>'
+      var dirCollapsed = !!state.collapsed[child.path];
+      html += '<div class="tree-dir' + (dirExcluded ? " excluded" : "") + (dirCollapsed ? " collapsed" : "")
+        + '" data-dir="' + escapeHtml(child.path) + '"' + indent + '>'
         + '<span class="arrow">▼</span>'
         + '<span class="dir-name">' + escapeHtml(child.name) + '</span>'
         + '<span class="cnt">' + child.count + " 个文件" + (dirExcluded ? "（整目录已排除）" : "") + "</span>"
@@ -615,7 +639,7 @@
         + ' data-dir="' + escapeHtml(child.path) + '" title="'
         + (dirExcluded ? "把这个目录（含子目录）重新加入补丁" : "整个目录（含子目录）不写进补丁")
         + '">' + (dirExcluded ? "恢复" : "排除") + "</button></div>"
-        + '<div class="tree-children">' + renderTreeNode(child, depth + 1) + "</div>";
+        + '<div class="tree-children' + (dirCollapsed ? " collapsed" : "") + '">' + renderTreeNode(child, depth + 1) + "</div>";
     });
     node.files.sort(function (a, b) { return a.name.localeCompare(b.name, "zh"); }).forEach(function (item) {
       var change = item.change;
@@ -690,8 +714,11 @@
         + " 条未返回，完整清单见 patch-manifest.txt）</div>";
     }
 
+    // 重排列表前后把滚动位置还原，点排除 / 恢复时视野不跳
+    var keepScroll = container.scrollTop;
     container.innerHTML = '<div class="tree"><div class="tree-head"><span>目录 / 文件（点击目录可展开收起）</span>'
       + "<span>大小</span></div>" + renderTreeNode(tree, 0) + "</div>" + more;
+    container.scrollTop = keepScroll;
   }
 
   // ---------------- 单个文件的差异信息浮层（点击文件树里的某一行）
@@ -826,6 +853,7 @@
       var children = dir.nextElementSibling;
       dir.classList.toggle("collapsed", collapsed);
       if (children) { children.classList.toggle("collapsed", collapsed); }
+      state.collapsed[dir.getAttribute("data-dir")] = collapsed;
     });
   }
 
@@ -1062,6 +1090,8 @@
       if (children && children.classList.contains("tree-children")) {
         children.classList.toggle("collapsed");
       }
+      // 记住这次的展开 / 收起，后面点排除、恢复重排列表时照原样还原
+      state.collapsed[dir.getAttribute("data-dir")] = dir.classList.contains("collapsed");
     });
     // 点空白、按 Esc、滚动页面都关掉浮层
     document.addEventListener("click", function (e) {
