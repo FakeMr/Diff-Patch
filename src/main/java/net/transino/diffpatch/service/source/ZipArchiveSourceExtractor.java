@@ -2,23 +2,18 @@ package net.transino.diffpatch.service.source;
 
 import org.springframework.stereotype.Component;
 
-import java.io.BufferedOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.nio.charset.Charset;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Locale;
 import java.util.Set;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 
 /**
  * 归档包来源：war / jar / zip 都按 zip 结构解压后参与比对。
+ *
+ * <p>解压走 {@link ZipArchive}（逐条目按 UTF-8 / GBK 兼容解码），以兼容用 GBK 打包、条目名不是 UTF-8 的压缩包。</p>
  */
 @Component
 public class ZipArchiveSourceExtractor implements SourceExtractor {
@@ -38,37 +33,9 @@ public class ZipArchiveSourceExtractor implements SourceExtractor {
 
     @Override
     public Path extract(Path source, Path workDir) throws IOException {
-        Path root = workDir;
-        Files.createDirectories(root);
-        Charset charset = Charset.forName("UTF-8");
-        try (ZipInputStream zis = new ZipInputStream(Files.newInputStream(source), charset)) {
-            ZipEntry entry;
-            while ((entry = zis.getNextEntry()) != null) {
-                Path target = root.resolve(entry.getName()).normalize();
-                if (!target.startsWith(root)) {
-                    throw new IOException("非法压缩包条目: " + entry.getName());
-                }
-                if (entry.isDirectory()) {
-                    Files.createDirectories(target);
-                    continue;
-                }
-                Files.createDirectories(target.getParent());
-                try (OutputStream os = new BufferedOutputStream(Files.newOutputStream(target))) {
-                    copy(zis, os);
-                }
-                zis.closeEntry();
-            }
-        }
-        return root;
-    }
-
-    private void copy(InputStream in, OutputStream out) throws IOException {
-        byte[] buffer = new byte[8192];
-        int len;
-        while ((len = in.read(buffer)) != -1) {
-            out.write(buffer, 0, len);
-        }
-        out.flush();
+        Files.createDirectories(workDir);
+        ZipArchive.extract(source, workDir);
+        return workDir;
     }
 
     @Override

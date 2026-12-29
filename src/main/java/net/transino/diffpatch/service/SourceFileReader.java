@@ -1,16 +1,13 @@
 package net.transino.diffpatch.service;
 
+import net.transino.diffpatch.service.source.ZipArchive;
 import org.springframework.stereotype.Component;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
 
 /**
  * 按需读取来源里的单个文件：来源是 war / zip / jar 时直接在压缩包里定位条目读取（不整体解压），
@@ -54,23 +51,9 @@ public class SourceFileReader {
         if (!file.isFile()) {
             throw new IOException("来源文件已不存在：" + archivePath);
         }
-        ZipFile zip = null;
-        try {
-            zip = new ZipFile(file);
-            ZipEntry entry = zip.getEntry(relative);
-            if (entry == null) {
-                // 有些包里的条目名以 / 开头，兜底再试一次
-                entry = zip.getEntry("/" + relative);
-            }
-            if (entry == null) {
-                throw new IOException("压缩包里没有这个文件：" + relative);
-            }
-            return readLimited(zip.getInputStream(entry));
-        } finally {
-            if (zip != null) {
-                zip.close();
-            }
-        }
+        // 走自己的 ZipArchive：条目名逐条按 UTF-8 / GBK 兼容解码，
+        // JDK 的 ZipFile 遇到 GBK 打包（无 UTF-8 标志）的包会直接抛 IllegalArgumentException: MALFORMED
+        return ZipArchive.read(file.toPath(), relative, MAX_BYTES);
     }
 
     private byte[] readFromDirectory(String dirPath, String relative) throws IOException {
@@ -82,24 +65,5 @@ public class SourceFileReader {
             throw new IOException("文件过大");
         }
         return Files.readAllBytes(file);
-    }
-
-    private byte[] readLimited(InputStream in) throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        try {
-            byte[] buffer = new byte[8192];
-            long total = 0;
-            int read;
-            while ((read = in.read(buffer)) > 0) {
-                total += read;
-                if (total > MAX_BYTES) {
-                    throw new IOException("文件过大");
-                }
-                out.write(buffer, 0, read);
-            }
-        } finally {
-            in.close();
-        }
-        return out.toByteArray();
     }
 }

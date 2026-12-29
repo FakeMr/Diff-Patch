@@ -8,15 +8,12 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Stream;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
 
 /**
  * 来源解析入口：根据来源形式选择合适的解析器，并返回统一的比对根目录。
@@ -102,15 +99,14 @@ public class SourceResolver {
         String fileName = source.getFileName().toString().toLowerCase(Locale.ROOT);
         if (fileName.endsWith(".war") || fileName.endsWith(".zip") || fileName.endsWith(".jar")) {
             Set<String> names = new TreeSet<String>();
-            try (ZipFile archive = new ZipFile(source.toFile())) {
-                Enumeration<? extends ZipEntry> entries = archive.entries();
-                while (entries.hasMoreElements()) {
-                    String entryName = entries.nextElement().getName().replace('\\', '/');
-                    int slash = entryName.indexOf('/');
-                    String first = slash > 0 ? entryName.substring(0, slash) : (slash < 0 ? entryName : "");
-                    if (!first.isEmpty() && !".".equals(first)) {
-                        names.add(first);
-                    }
+            // 走自己的 ZipArchive：条目名逐条按 UTF-8 / GBK 兼容解码，
+            // 用 JDK 的 ZipFile 遇到 GBK 打包（无 UTF-8 标志）的包会直接抛 IllegalArgumentException: MALFORMED
+            for (ZipArchive.Entry entry : ZipArchive.list(source)) {
+                String entryName = entry.getName().replace('\\', '/');
+                int slash = entryName.indexOf('/');
+                String first = slash > 0 ? entryName.substring(0, slash) : (slash < 0 ? entryName : "");
+                if (!first.isEmpty() && !".".equals(first)) {
+                    names.add(first);
                 }
             }
             return new ArrayList<String>(names);
