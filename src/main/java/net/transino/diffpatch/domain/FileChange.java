@@ -36,6 +36,9 @@ public class FileChange {
     /** 「已排除」的文件在被排除前的类型（ADDED / MODIFIED / DELETED），其它类型为 null */
     private ChangeType excludedFrom;
 
+    /** 「已排除」的原因：config（命中设置里的排除后缀）/ manual（页面上手动排除），其它类型为 null */
+    private String excludeReason;
+
     /** 新版本文件内容的 SHA-256（十六进制小写），删除的文件为 null */
     private String newHash;
 

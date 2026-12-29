@@ -16,7 +16,9 @@
   var VERSION_DIR_LABEL = { upgrade: "升级", downgrade: "降级", change: "版本号未变" };
 
   var state = { taskId: null, timer: null, result: null, tab: "changed", env: {}, settings: null,
-    limitSummary: null, outputTouched: false, pickerUnavailable: false, popItems: [], popIndex: -1 };
+    limitSummary: null, outputTouched: false, pickerUnavailable: false, popItems: [], popIndex: -1,
+    // 页面上手动排除的路径：目录以 / 结尾；reIncluded 是「整目录排除后又单独恢复」的文件（优先级更高）
+    excluded: [], reIncluded: [], busy: false };
   var $ = function (id) { return document.getElementById(id); };
 
   function toast(message, isError) {
@@ -205,35 +207,27 @@
     $("outputDir").value = dir ? dir.replace(/\//g, "\\") : "";
   }
 
-  // ---------------- 生成
-  function generate() {
+  // ---------------- 提交任务（文件差异 / 生成补丁 共用）
+  function readSources() {
     var newPath = $("newPath").value.trim();
     var oldPath = $("oldPath").value.trim();
-    if (!newPath) { toast("请选择或填写新版本地址", true); return; }
-    if (!oldPath) { toast("请选择或填写旧版本地址", true); return; }
+    if (!newPath) { toast("请选择或填写新版本地址", true); return null; }
+    if (!oldPath) { toast("请选择或填写旧版本地址", true); return null; }
+    return { newPath: newPath, oldPath: oldPath };
+  }
 
-    // 输出目录留空时自动取新版本所在目录（浏览器上传模式下留空交给服务端）
-    if (!isBrowserMode() && !$("outputDir").value.trim()) { updateOutputDefault(); }
-    var outputDir = $("outputDir").value.trim();
-    if (!outputDir && !isBrowserMode()) { toast("请选择或填写输出目录", true); return; }
-
-    // 格式不再限制：文件夹 / war / zip / jar 可以任意组合（压缩包由服务端解压后比对）；
-    // 两边第一层目录 / 文件完全不同时，服务端会在提交阶段直接拒绝并给出提示。
-
+  function startTask(payload, preview) {
+    if (state.busy) { return; }
     showError("");
     $("detailLine").className = "detail-line";
     state.limitSummary = null;
     $("resultCard").className = "card result-card";
     $("progressCard").className = "card progress-card show";
+    state.busy = true;
     $("btnGenerate").disabled = true;
-    setProgress("PENDING", 0, 0, "正在提交任务");
+    if ($("btnMakePatch")) { $("btnMakePatch").disabled = true; }
+    setProgress("PENDING", 0, 0, preview ? "正在提交差异比对任务" : "正在提交生成补丁任务");
 
-    var payload = {
-      newPath: newPath,
-      oldPath: oldPath,
-      outputDir: outputDir,
-      patchName: $("patchName").value.trim()
-    };
     fetch("api/patch/generate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -241,13 +235,45 @@
     }).then(function (r) { return r.json(); }).then(function (res) {
       if (!res.ok) { throw new Error(res.message || "提交失败"); }
       state.taskId = res.data.taskId;
-      poll();
+      poll(preview);
     }).catch(function (e) {
+      state.busy = false;
       $("btnGenerate").disabled = false;
+      if ($("btnMakePatch")) { $("btnMakePatch").disabled = false; }
       $("progressCard").className = "card progress-card";
-      showError("生成失败：" + e.message);
+      showError((preview ? "文件差异失败：" : "生成失败：") + e.message);
       toast(e.message, true);
     });
+  }
+
+  /** 第一步：只比差异，不生成任何文件 */
+  function compareOnly() {
+    var sources = readSources();
+    if (!sources) { return; }
+    startTask({ newPath: sources.newPath, oldPath: sources.oldPath, writePatch: false }, true);
+  }
+
+  /** 第二步：按当前的排除结果生成补丁 */
+  function makePatch() {
+    var sources = readSources();
+    if (!sources) { return; }
+    var outputDir = ($("outputDir").value || "").trim();
+    if (!outputDir && !isBrowserMode()) {
+      updateOutputDefault();
+      outputDir = ($("outputDir").value || "").trim();
+    }
+    if (!outputDir && !isBrowserMode()) { toast("请选择或填写输出目录", true); return; }
+    var patchable = collectPatchable().length;
+    if (!patchable) { toast("当前没有要写入补丁的文件（都排除了）", true); return; }
+    startTask({
+      newPath: sources.newPath,
+      oldPath: sources.oldPath,
+      outputDir: outputDir,
+      patchName: ($("patchName").value || "").trim(),
+      writePatch: true,
+      excludedPaths: state.excluded.slice(),
+      includedPaths: state.reIncluded.slice()
+    }, false);
   }
 
   function setProgress(phase, current, total, message) {
@@ -261,7 +287,7 @@
     $("pMsg").textContent = message || "";
   }
 
-  function poll() {
+  function poll(preview) {
     clearInterval(state.timer);
     state.timer = setInterval(function () {
       fetch("api/patch/tasks/" + state.taskId)
@@ -272,15 +298,18 @@
           setProgress(task.phase, num(task.current), num(task.total), task.message);
           if (task.state === "SUCCESS") {
             stopPolling();
-            setProgress("DONE", num(task.total), num(task.total), "补丁生成完成");
+            state.busy = false;
+            setProgress("DONE", num(task.total), num(task.total), preview ? "文件差异比对完成" : "补丁生成完成");
             renderResult(task.result);
             $("btnGenerate").disabled = false;
-            toast("补丁生成完成");
+            toast(preview ? "文件差异比对完成（还没生成补丁）" : "补丁生成完成");
           } else if (task.state === "FAILED") {
             stopPolling();
+            state.busy = false;
             $("btnGenerate").disabled = false;
+            if ($("btnMakePatch")) { $("btnMakePatch").disabled = false; }
             $("progressCard").className = "card progress-card";
-            showError(task.error || task.message || "生成失败");
+            showError(task.error || task.message || "失败");
             if (task.summary) {
               state.limitSummary = task.summary;
               $("detailLine").className = "detail-line show";
@@ -288,11 +317,13 @@
               state.limitSummary = null;
               $("detailLine").className = "detail-line";
             }
-            toast(task.error || "生成失败", true);
+            toast(task.error || "失败", true);
           }
         }).catch(function (e) {
           stopPolling();
+          state.busy = false;
           $("btnGenerate").disabled = false;
+          if ($("btnMakePatch")) { $("btnMakePatch").disabled = false; }
           showError("查询任务失败：" + e.message);
         });
     }, 600);
@@ -310,35 +341,61 @@
     $("detailLine").className = "detail-line";
     state.limitSummary = null;
     $("resultCard").className = "card result-card show";
+    $("resultTitle").textContent = result.preview ? "差异结果（还没生成补丁）" : "差异结果";
     $("sAdded").textContent = num(result.addedCount);
     $("sModified").textContent = num(result.modifiedCount);
     $("sDeleted").textContent = num(result.deletedCount);
     if ($("sUpgraded")) { $("sUpgraded").textContent = num(result.upgradedCount); }
     if ($("sExcluded")) { $("sExcluded").textContent = num(result.excludedCount); }
+    if ($("sManualExcluded")) { $("sManualExcluded").textContent = num(result.manualExcludedCount); }
     $("sUnchanged").textContent = num(result.unchangedCount);
-    $("sSize").textContent = humanSize(result.zipBytes);
+    $("sSize").textContent = result.preview ? "—" : humanSize(result.zipBytes);
+
+    // 补丁产物只在「生成补丁」之后才有；文件差异阶段隐藏这些块，改展示「生成补丁」操作区
+    var hasProduct = !result.preview && !!result.patchDir;
+    $("boxPatchDir").className = hasProduct ? "pathbox" : "pathbox hidden";
+    $("boxZip").className = hasProduct ? "pathbox" : "pathbox hidden";
+    $("resultActions").className = hasProduct ? "actions" : "actions hidden";
+    $("makePatchBox").className = "make-patch" + (hasProduct ? "" : " pending");
+    $("btnMakePatch").textContent = hasProduct ? "重新生成补丁" : "生成补丁";
     $("rPatchDir").textContent = result.patchDir || "-";
     $("rZip").textContent = result.zipFile || "-";
+
+    // 服务端已按当前排除项生成过补丁时，把界面的排除状态同步成服务端那套（差异树里就是一条条「已排除」）
+    if (!result.preview) {
+      state.excluded = [];
+      state.reIncluded = [];
+      (result.changes || []).forEach(function (change) {
+        if (change.type === "EXCLUDED" && change.excludeReason === "manual") {
+          state.excluded.push(change.path);
+        }
+      });
+    }
+
     $("resultSub").textContent = "新版本：" + (result.newSourceType || "")
       + "　旧版本：" + (result.oldSourceType || "")
       + "　耗时：" + (num(result.durationMs) / 1000).toFixed(1) + "s"
-      + "　写入：" + humanSize(result.copiedBytes)
+      + (hasProduct ? "　写入：" + humanSize(result.copiedBytes) : "")
       + (num(result.upgradedCount) > 0
         ? "　jar 版本变化：" + num(result.upgradedCount) + " 个（计入修改，其中升级 "
           + num(result.jarUpgradeCount) + " / 降级 " + num(result.jarDowngradeCount) + "）" : "")
       + (num(result.excludedCount) > 0
         ? "　已排除配置文件：" + num(result.excludedCount) + " 个（没放进补丁）" : "")
+      + (num(result.manualExcludedCount) > 0
+        ? "　手动排除：" + num(result.manualExcludedCount) + " 个" : "")
       + (num(result.lineEndingIgnoredCount) > 0
         ? "　仅行分隔符不同已忽略：" + num(result.lineEndingIgnoredCount) + " 个" : "")
       + (num(result.classNoiseIgnoredCount) > 0
         ? "　class 编译差异已忽略：" + num(result.classNoiseIgnoredCount) + " 个" : "");
 
     $("btnDownload").href = "api/patch/tasks/" + state.taskId + "/download";
-    $("tabCountChanged").textContent = "("
-      + (num(result.addedCount) + num(result.modifiedCount) + num(result.excludedCount)) + ")";
-    $("tabCountDeleted").textContent = "(" + num(result.deletedCount) + ")";
     $("filter").value = "";
+    refreshStats();
     renderList();
+    if (result.limitExceeded) {
+      toast("差异文件 " + num(result.patchFileCount) + " 个，超过最大补丁文件数量上限；"
+        + "可以先在差异树里排除一些文件 / 目录，再点「生成补丁」", true);
+    }
     if (result.detailTruncated) {
       var omitted = num(result.detailDeletedOmitted);
       toast(omitted > 0
@@ -346,6 +403,144 @@
         : "差异过多，页面只展示前 " + result.changes.length + " 条，完整清单见 patch-manifest.txt", true);
     }
     $("resultCard").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  // ---------------- 手动排除 / 恢复（只在页面上生效，真正写补丁时才发给服务端）
+  function normalizePathText(path) {
+    return String(path || "").replace(/\\/g, "/").replace(/^\.\//, "");
+  }
+
+  /** 这个路径是否被手动排除：目录前缀命中，或者单独排除了这个文件；reIncluded 里的文件优先恢复 */
+  function isUserExcluded(path) {
+    var value = normalizePathText(path);
+    if (state.reIncluded.indexOf(value) >= 0) { return false; }
+    for (var i = 0; i < state.excluded.length; i++) {
+      var item = state.excluded[i];
+      if (item.charAt(item.length - 1) === "/") {
+        if (value.indexOf(item) === 0) { return true; }
+      } else if (item === value) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** 这个目录是否被整目录排除（目录行上的按钮用） */
+  function isDirExcluded(dirPath) {
+    return state.excluded.indexOf(normalizePathText(dirPath) + "/") >= 0;
+  }
+
+  /** 这条差异在页面上算不算「已排除」：配置后缀排除的永远算；手动排除的看当前选择 */
+  function effectiveExcluded(change) {
+    if (change.type === "EXCLUDED" && change.excludeReason !== "manual") { return true; }
+    var type = baseType(change);
+    if (type === "DELETED" || type === "EXCLUDED") { return false; }
+    return isUserExcluded(change.path);
+  }
+
+  /** 当前会写进补丁的条目（新增 + 修改 + 版本变化，且没被排除） */
+  function collectPatchable() {
+    var result = state.result;
+    if (!result) { return []; }
+    return (result.changes || []).filter(function (change) {
+      var type = baseType(change);
+      if (type !== "ADDED" && type !== "MODIFIED" && type !== "UPGRADED") { return false; }
+      if (change.type === "EXCLUDED" && change.excludeReason !== "manual") { return false; }
+      return !isUserExcluded(change.path);
+    });
+  }
+
+  /** 统计卡、页签计数、「生成补丁」提示都按「排除后的结果」实时刷新 */
+  function refreshStats() {
+    var result = state.result;
+    if (!result) { return; }
+    var changes = result.changes || [];
+    var excluded = 0;
+    var added = 0, modified = 0;
+    changes.forEach(function (change) {
+      var type = baseType(change);
+      if (type !== "ADDED" && type !== "MODIFIED" && type !== "UPGRADED") { return; }
+      if (change.type === "EXCLUDED" && change.excludeReason !== "manual") { return; }
+      if (isUserExcluded(change.path)) {
+        excluded++;
+      } else if (type === "ADDED") {
+        added++;
+      } else {
+        modified++;
+      }
+    });
+    // 明细可能被截断：没返回的部分按服务端统计算，这里就不覆盖数字了
+    var truncated = !!result.detailTruncated;
+    if (!truncated) {
+      $("sAdded").textContent = added;
+      $("sModified").textContent = modified;
+    }
+    if ($("sManualExcluded")) {
+      $("sManualExcluded").textContent = truncated ? num(result.manualExcludedCount) : excluded;
+    }
+    $("tabCountChanged").textContent = "("
+      + (num($("sAdded").textContent) + num($("sModified").textContent)
+        + num(result.excludedCount) + excluded) + ")";
+    $("tabCountDeleted").textContent = "(" + num(result.deletedCount) + ")";
+    var patchable = collectPatchable().length;
+    $("makePatchTip").textContent = patchable
+      ? "会写入补丁 " + patchable + " 个文件（新增 + 修改，已扣掉排除的）"
+      : "当前所有差异都被排除了，没有文件会写进补丁";
+    $("btnMakePatch").disabled = !patchable || state.busy;
+  }
+
+  /** 排除一条差异（文件） */
+  function excludeChange(change) {
+    var path = normalizePathText(change.path);
+    var idx = state.reIncluded.indexOf(path);
+    if (idx >= 0) { state.reIncluded.splice(idx, 1); }
+    if (state.excluded.indexOf(path) < 0) { state.excluded.push(path); }
+    afterExclusionChanged();
+  }
+
+  /** 恢复一条差异 */
+  function restoreChange(change) {
+    var path = normalizePathText(change.path);
+    var idx = state.excluded.indexOf(path);
+    if (idx >= 0) { state.excluded.splice(idx, 1); }
+    // 被整目录排除的，单独把它加回「恢复名单」
+    var coveredByDir = state.excluded.some(function (item) {
+      return item.charAt(item.length - 1) === "/" && path.indexOf(item) === 0;
+    });
+    if (coveredByDir && state.reIncluded.indexOf(path) < 0) { state.reIncluded.push(path); }
+    if (!coveredByDir) {
+      var j = state.reIncluded.indexOf(path);
+      if (j >= 0) { state.reIncluded.splice(j, 1); }
+    }
+    afterExclusionChanged();
+  }
+
+  function excludeDir(dirPath) {
+    var prefix = normalizePathText(dirPath) + "/";
+    if (state.excluded.indexOf(prefix) < 0) { state.excluded.push(prefix); }
+    // 目录被排除后，之前单独恢复的文件重新归入排除范围
+    state.reIncluded = state.reIncluded.filter(function (item) { return item.indexOf(prefix) !== 0; });
+    afterExclusionChanged();
+  }
+
+  function restoreDir(dirPath) {
+    var prefix = normalizePathText(dirPath) + "/";
+    var idx = state.excluded.indexOf(prefix);
+    if (idx >= 0) { state.excluded.splice(idx, 1); }
+    state.reIncluded = state.reIncluded.filter(function (item) { return item.indexOf(prefix) !== 0; });
+    afterExclusionChanged();
+  }
+
+  function clearExclusions() {
+    state.excluded = [];
+    state.reIncluded = [];
+    afterExclusionChanged();
+  }
+
+  function afterExclusionChanged() {
+    hideDiffPop();
+    refreshStats();
+    renderList();
   }
 
   // 把差异列表按相对路径聚成目录树：{ name, path, dirs: {}, files: [], count }
@@ -379,10 +574,18 @@
 
   /** 哪些差异条目能点「详情」看内容：新增、修改，以及被排除掉但内容确实变了的 */
   function detailable(change) {
-    var type = change.type;
+    var type = baseType(change);
     if (type === "ADDED" || type === "MODIFIED") { return true; }
-    if (type === "EXCLUDED") { return change.excludedFrom === "ADDED" || change.excludedFrom === "MODIFIED"; }
+    if (change.type === "EXCLUDED") { return change.excludedFrom === "ADDED" || change.excludedFrom === "MODIFIED"; }
     return false;
+  }
+
+  /** 手动排除的条目，类型仍按原类型（新增 / 修改 / 版本变化）看待，只是暂时不写进补丁 */
+  function baseType(change) {
+    if (change.type === "EXCLUDED" && change.excludeReason === "manual") {
+      return change.excludedFrom || "MODIFIED";
+    }
+    return change.type;
   }
 
   function renderTreeNode(node, depth) {
@@ -390,16 +593,24 @@
     var html = "";
     Object.keys(node.dirs).sort(function (a, b) { return a.localeCompare(b, "zh"); }).forEach(function (name) {
       var child = node.dirs[name];
-      html += '<div class="tree-dir"' + indent + '><span class="arrow">▼</span>'
+      var dirExcluded = isDirExcluded(child.path);
+      html += '<div class="tree-dir' + (dirExcluded ? " excluded" : "") + '" data-dir="' + escapeHtml(child.path) + '"' + indent + '>'
+        + '<span class="arrow">▼</span>'
         + '<span class="dir-name">' + escapeHtml(child.name) + '</span>'
-        + '<span class="cnt">' + child.count + " 个文件</span></div>"
+        + '<span class="cnt">' + child.count + " 个文件" + (dirExcluded ? "（整目录已排除）" : "") + "</span>"
+        + '<button class="mini ' + (dirExcluded ? "restore-btn" : "exclude-btn") + ' dir-btn" type="button"'
+        + ' data-dir="' + escapeHtml(child.path) + '" title="'
+        + (dirExcluded ? "把这个目录（含子目录）重新加入补丁" : "整个目录（含子目录）不写进补丁")
+        + '">' + (dirExcluded ? "恢复" : "排除") + "</button></div>"
         + '<div class="tree-children">' + renderTreeNode(child, depth + 1) + "</div>";
     });
     node.files.sort(function (a, b) { return a.name.localeCompare(b.name, "zh"); }).forEach(function (item) {
       var change = item.change;
-      var type = change.type;
+      var type = baseType(change);
+      var manualExcluded = (type === "ADDED" || type === "MODIFIED" || type === "UPGRADED")
+        && isUserExcluded(change.path);
       var label = TYPE_LABEL[type] || type;
-      var size = (type === "DELETED" || (type === "EXCLUDED" && change.excludedFrom === "DELETED"))
+      var size = (type === "DELETED" || (change.type === "EXCLUDED" && change.excludedFrom === "DELETED"))
         ? humanSize(change.oldSize) : humanSize(change.newSize);
       var oldTag = (type === "UPGRADED" && change.oldPath)
         ? '<span class="old-jar">原 ' + escapeHtml(change.oldPath.split("/").pop()) + "</span>" : "";
@@ -411,9 +622,20 @@
         ? '<button class="mini detail-btn" type="button" data-i="' + item.index
           + '" title="' + (type === "ADDED" ? "查看新增文件的内容（旧版本没有它）" : "左右对照查看这个文本文件改了哪些行")
           + '">详情</button>' : "";
-      html += '<div class="tree-file' + (type === "EXCLUDED" ? " excluded" : "") + '" data-i="' + item.index + '"' + indent + '>'
+      // 排除 / 恢复：真会进补丁的类型（新增 / 修改 / 版本变化）才有意义；配置后缀排除的不给按钮
+      var excludeBtn = "";
+      if (type === "ADDED" || type === "MODIFIED" || type === "UPGRADED") {
+        excludeBtn = manualExcluded
+          ? '<button class="mini restore-btn" type="button" data-i="' + item.index
+            + '" title="重新加入补丁">恢复</button>'
+          : '<button class="mini exclude-btn" type="button" data-i="' + item.index
+            + '" title="这个文件不写进补丁">排除</button>';
+      }
+      var manualTag = manualExcluded ? '<span class="old-jar manual">已手动排除</span>' : "";
+      html += '<div class="tree-file' + (manualExcluded || change.type === "EXCLUDED" ? " excluded" : "")
+        + '" data-i="' + item.index + '"' + indent + '>'
         + '<span class="badge ' + type + '">' + label + "</span>"
-        + '<span class="name">' + escapeHtml(item.name) + "</span>" + oldTag + versionTag + detailBtn
+        + '<span class="name">' + escapeHtml(item.name) + "</span>" + oldTag + versionTag + manualTag + excludeBtn + detailBtn
         + '<span class="num">' + size + "</span></div>";
     });
     return html;
@@ -464,12 +686,14 @@
     return "";
   }
 
-  function sizeCompareText(change) {
+  function sizeCompareText(change, excludedNow) {
     if (change.type === "ADDED") { return "新增 " + humanSize(change.newSize); }
     if (change.type === "DELETED") { return "删除前 " + humanSize(change.oldSize); }
     if (change.type === "EXCLUDED") {
       if (change.excludedFrom === "DELETED") { return "新版本已删除（旧版 " + humanSize(change.oldSize) + "）"; }
-      if (change.excludedFrom === "ADDED") { return "新版本新增 " + humanSize(change.newSize) + "（没放进补丁）"; }
+      if (change.excludedFrom === "ADDED") {
+        return "新版本新增 " + humanSize(change.newSize) + (excludedNow ? "（没放进补丁）" : "");
+      }
     }
     var oldSize = num(change.oldSize), newSize = num(change.newSize), delta = newSize - oldSize;
     var sign = delta > 0 ? "+" : (delta < 0 ? "-" : "");
@@ -477,7 +701,7 @@
       ? "，" + (delta > 0 ? "+" : "") + (delta * 100 / oldSize).toFixed(1) + "%" : "";
     return humanSize(oldSize) + " → " + humanSize(newSize)
       + "（" + sign + humanSize(Math.abs(delta)) + pct + "）"
-      + (change.type === "EXCLUDED" ? "　没放进补丁" : "");
+      + (excludedNow ? "　没放进补丁" : "");
   }
 
   function diffRow(key, value, mono) {
@@ -502,7 +726,7 @@
       return;
     }
     state.popIndex = index;
-    var type = change.type;
+    var type = baseType(change);
     $("diffPopBadge").className = "badge " + type;
     $("diffPopBadge").textContent = TYPE_LABEL[type] || type;
     $("diffPopTitle").textContent = String(change.path || "").split("/").pop();
@@ -519,19 +743,31 @@
     }
     rows.push(diffRow("路径", change.path));
     if (type === "UPGRADED" && change.oldPath) { rows.push(diffRow("旧路径", change.oldPath)); }
-    if (type === "EXCLUDED") {
+    var manualExcluded = change.type === "EXCLUDED" && change.excludeReason === "manual";
+    // 「有没有被排掉」按页面当前的选择算，不按上一次生成补丁时的结果，免得树和浮层显示不一致
+    var excludedNow = manualExcluded ? isUserExcluded(change.path) : change.type === "EXCLUDED";
+    if (change.type === "EXCLUDED") {
       var fromLabel = TYPE_LABEL[change.excludedFrom] || "变化";
-      rows.push(diffRow("原类型", fromLabel + "（命中排除后缀 ."
-        + String(change.path || "").split(".").pop() + "，未放进补丁）"));
+      if (manualExcluded) {
+        rows.push(diffRow("原类型", fromLabel));
+        rows.push(diffRow("排除状态", excludedNow
+          ? "在差异树里手动排除，不会写进补丁（点「恢复」可加回）"
+          : "没有被排除，会写进补丁"));
+      } else {
+        rows.push(diffRow("原类型", fromLabel + "（命中排除后缀 ."
+          + String(change.path || "").split(".").pop() + "，未放进补丁）"));
+      }
     }
-    rows.push(diffRow("大小", sizeCompareText(change)));
+    rows.push(diffRow("大小", sizeCompareText(change, excludedNow)));
     rows.push(diffRow(type === "ADDED" ? "旧 SHA-256" : "旧 SHA-256",
       change.oldHash || "—", true));
     rows.push(diffRow("新 SHA-256", change.newHash || "—", true));
     if (change.oldHash && change.newHash) {
       rows.push(diffRow("哈希是否相同", change.oldHash === change.newHash ? "相同" : "不同"));
     }
-    rows.push('<p class="diff-note">' + escapeHtml(hintOf(type)) + "</p>");
+    var note = hintOf(type);
+    if (manualExcluded && excludedNow) { note += " 当前这条已在差异树里排除，不会写进补丁。"; }
+    rows.push('<p class="diff-note">' + escapeHtml(note) + "</p>");
     $("diffPopBody").innerHTML = rows.join("");
 
     pop.classList.add("show");
@@ -743,7 +979,13 @@
     $("btnOldDir").onclick = function () { chooseSource("dir", "", "oldPath", this, "选择旧版本文件夹"); };
     $("btnOldWar").onclick = function () { chooseSource("file", "war,zip,jar", "oldPath", this, "选择旧版本文件（war / zip / jar）"); };
     $("btnOutDir").onclick = function () { pick("dir", "", "outputDir", this, "选择补丁输出目录"); };
-    $("btnGenerate").onclick = generate;
+    $("btnGenerate").onclick = compareOnly;
+    $("btnMakePatch").onclick = makePatch;
+    $("btnResetExclude").onclick = function () {
+      if (!state.excluded.length && !state.reIncluded.length) { toast("当前没有排除项"); return; }
+      clearExclusions();
+      toast("已清空排除项");
+    };
     $("btnOpenDir").onclick = function () { openTask("patchDir"); };
     $("btnOpenOut").onclick = function () { openTask("zip"); };
     $("filter").oninput = renderList;
@@ -759,6 +1001,21 @@
         hideDiffPop();
         var detailIndex = Number(detailBtn.getAttribute("data-i"));
         if (!isNaN(detailIndex) && window.openTextDiff) { window.openTextDiff(detailIndex); }
+        return;
+      }
+      // 「排除 / 恢复」按钮（文件行、目录行都有）：只切换排除状态，不展开目录、不弹差异浮层
+      var toggleBtn = e.target.closest(".exclude-btn") || e.target.closest(".restore-btn");
+      if (toggleBtn) {
+        e.stopPropagation();
+        var dirPath = toggleBtn.getAttribute("data-dir");
+        if (dirPath !== null) {
+          if (toggleBtn.classList.contains("restore-btn")) { restoreDir(dirPath); } else { excludeDir(dirPath); }
+          return;
+        }
+        var toggleIndex = Number(toggleBtn.getAttribute("data-i"));
+        var change = state.popItems[toggleIndex];
+        if (!change) { return; }
+        if (toggleBtn.classList.contains("restore-btn")) { restoreChange(change); } else { excludeChange(change); }
         return;
       }
       var fileRow = e.target.closest(".tree-file");

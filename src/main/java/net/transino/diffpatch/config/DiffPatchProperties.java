@@ -62,9 +62,9 @@ public class DiffPatchProperties {
     /**
      * 在「忽略 class 编译噪音」之上再加一层：把字符串拼接写法的差异也当噪音。
      * 例如 {@code append("日") + append("无数据")} 与 {@code append("日无数据")} 拼出来的文案一样，
-     * 只是 javac 折叠相邻常量的方式不同。默认关闭（严格按指令比对）。
+     * 只是 javac 折叠相邻常量的方式不同。默认开启（这类差异几乎都是重新编译造成的）。
      */
-    private boolean ignoreConcatCompileNoise = false;
+    private boolean ignoreConcatCompileNoise = true;
 
     /**
      * 「排除配置文件后缀」在设置弹框里可勾选的候选项（小写、不含点）。只认 application.yml，

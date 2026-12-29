@@ -100,9 +100,9 @@ public class PatchTaskService {
             task.setState(TaskInfo.State.SUCCESS);
             task.setPhase("DONE");
             task.setCurrent(task.getTotal());
-            task.setMessage("补丁生成完成");
+            task.setMessage(request.isWritePatch() ? "补丁生成完成" : "文件差异比对完成");
         } catch (Exception e) {
-            log.error("补丁生成失败", e);
+            log.error("{}失败", request.isWritePatch() ? "补丁生成" : "文件差异比对", e);
             task.setState(TaskInfo.State.FAILED);
             task.setPhase("FAILED");
             task.setError(messageOf(e));

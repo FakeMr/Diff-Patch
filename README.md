@@ -2,6 +2,7 @@
 
 用于 Java Web 工程发版：比对新版本 / 旧版本（文件夹或 war 包），按原目录结构把**新增和修改的文件**提取成一个补丁包，
 直接覆盖到旧版本部署目录即可发布，不用再一个个找改动过的 class / 配置文件。
+先点「文件差异」可以只看差异、在差异树上逐个文件或整个目录排除，确认后再点「生成补丁」落盘。
 
 > **Diff Patch** 由郏高阳开发，源码开放，免费用于非商业用途；商业使用需获得作者授权（见 [LICENSE](LICENSE)）。生成的补丁包请先在测试环境验证，作者不承担任何责任。严禁将本工具用于任何违法行为。
 
@@ -47,11 +48,15 @@ java -jar target\diff-patch.jar          # 启动，浏览器打开 http://local
 1. **新版本**：点「选择文件夹」选已部署目录 / 解压后的工程，或点「选择文件」直接选 `*.war` / `*.zip` / `*.jar`；
    也可以直接把路径粘贴到输入框。
 2. **旧版本**：同上。
-3. **输出目录**：留空时默认与**新版本同目录**（即新版本来源所在的那一级目录），也可以手动改成别的目录。
+3. 点「**文件差异**」：只做对比，**不生成任何文件**（不建目录、不写文件、不压 zip），完成后按目录树列出新增 / 修改 / 版本变化 / 已删除清单。
+4. 在差异树里**按需排除**：每个文件、每个目录右边都有「排除」，排掉的不会写进补丁（目录是整目录排除，含子目录）；
+   排错了点「恢复」就加回去，也可以点「清空排除」一次性还原。统计卡、「会写入补丁 N 个文件」会跟着实时变。
+5. 确认后填**输出目录**（留空默认与新版本同目录）和**补丁名称**
+   （留空即 `旧版本名称-patch`，文件夹取目录名，war / zip / jar 取去掉后缀的文件名，例如 `order-webapp` → `order-webapp-patch`），
+   再点「**生成补丁**」，这时才扫排除结果、写补丁目录、压 zip，进度显示（扫描 → 比对 → 写入 → 压缩）。
 
-4. **补丁名称**：留空即默认 `旧版本名称-patch`（文件夹取目录名，war / zip / jar 取去掉后缀的文件名，
-   例如旧版是 `order-webapp` → `order-webapp-patch`，旧版是 `app-1.0.0.war` → `app-1.0.0-patch`）。
-5. 点「生成补丁文件」，页面显示进度（扫描 → 比对 → 写入 → 压缩），完成后按目录树列出新增 / 修改 / 已删除清单。
+> 「文件差异」和「生成补丁」是两步：先看差异、想清楚哪些不该进补丁（现场改过的配置、临时文件、还没准备好发布的模块），
+> 排完再生成。想直接一把出补丁也行 —— 「生成补丁」本身就会先比对再落盘，等价于「不排除、全部写入」。
 
 > 两边**可以是不同形式**：文件夹对 war 包、zip 对文件夹、zip 对 war 都行，压缩包统一先解压成目录再比。
 > 唯一的硬性检查是**第一层结构**：两边第一层目录 / 文件一个都对不上时（最常见是文件夹多选了一层目录），
@@ -75,6 +80,24 @@ java -jar target\diff-patch.jar          # 启动，浏览器打开 http://local
 > 两种来源可以任意组合（文件夹 / war / zip / jar 混着比也行），压缩包会先解压再比对；
 > 只有两边第一层目录 / 文件完全不相同时才会被拒绝，并给出两边第一层都列了什么的提示。
 
+## 只做文件差异 + 在差异树上排除（不生成文件的预览）
+
+「文件差异」只比对、不落盘：不建补丁目录、不写文件、不压 zip，结果卡里「补丁目录 / 补丁压缩包 / 下载 zip」这几块直接不出现，
+取而代之的是「按当前的排除结果生成补丁」操作区。此时可以慢慢看差异：
+
+- **单个文件排除**：文件行右边的「排除」，这一条就不写进补丁；
+- **整个目录排除**：目录行右边的「排除」，该目录（含所有子目录）里的差异全部不写进补丁，目录名后面会标「（整目录已排除）」；
+- **恢复**：被排掉的行变成「恢复」，点一下加回来；如果整个目录都排了、但只想放回其中一个文件，直接点那个文件的「恢复」即可
+  （这种「目录排除 + 单文件放回」的组合，生成时按「单文件优先」处理）；
+- **清空排除**：一键把这次的所有排除项清掉，回到「全部写入」；
+- 统计卡里的「已排除手动」、以及按钮旁边的「会写入补丁 N 个文件」，都按当前排除结果实时重算；
+  被排掉的行是灰底 + 「已手动排除」小标签，点开浮层能看到「排除状态」，不会和「按后缀自动排除」的灰标签混淆。
+- 排除只影响**这次生成**：不发请求、不改设置，关掉页面就没了；点「生成补丁」时才把这份排除清单随请求发给服务端
+  （`excludedPaths` / `includedPaths`），服务端照常比对、照常统计，只是不把这些文件拷进补丁目录，
+  清单里单列一段「已排除（手动排除，未放入补丁）」。
+
+![差异预览态：可以先排除再生成补丁](docs/file-diff-mode.png)
+
 ## 设置（右上角）
 
 页面右上角的「设置」按钮打开弹框，里面 6 项都可以直接改（保存后即时生效，重启后仍然生效）；
@@ -88,11 +111,11 @@ java -jar target\diff-patch.jar          # 启动，浏览器打开 http://local
 - **忽略 .class 的编译差异**（开关，对应 `diff-patch.ignore-class-compile-noise`，默认关闭）：
   开着时，同一份代码只是重新编译了一遍（行号、调试信息、`@lombok.Generated`、常量池顺序、lambda 序号这类变了、代码没改）不算修改；
   真的改了代码（指令、字符串等常量、`@Autowired` 这类反射可见注解、参数名）依旧算修改。详见下方「class 编译差异」。
-- **忽略 .class 里字符串拼接的写法差异**（开关，对应 `diff-patch.ignore-concat-compile-noise`，默认关闭）：
+- **忽略 .class 里字符串拼接的写法差异**（开关，对应 `diff-patch.ignore-concat-compile-noise`，**默认开启**）：
   在上一个开关打开的前提下再加一层。同一句话，旧包编译成 `「日」+「无数据」` 两段拼、新包编译成一整段 `「日无数据」`，
   拼出来的文字一模一样，这种 .class 也算没变；文字本身变了（`日无数据` → `日有数据`）依旧算修改。
 - **排除配置文件后缀**（勾选组，候选项来自 `diff-patch.config-extensions`，默认勾选来自 `diff-patch.exclude-config-extensions`，默认一个都不勾）：
-  勾上的后缀（`.properties` / `.yml` / `.yaml` / `.conf` / `.ini` / `.toml` / `.env` / `.cfg`）在两版里内容不同时，
+  勾上的后缀（`.properties` / `.yml` / `.yaml` / `.conf` / `.ini` / `.cfg`）在两版里内容不同时，
   **照常比对、照常出现在差异树里，但不会写进补丁**，差异树上标成「已排除」（灰标签），清单里单列一段提示。
   原因很实际：`config.properties` / `redis.properties` 这类文件在部署环境里常被现场改过（库地址、密码、日志路径），
   补丁直接覆盖会把生产配置冲掉。真需要它跟着发布，就在设置里取消勾选。
@@ -102,8 +125,9 @@ java -jar target\diff-patch.jar          # 启动，浏览器打开 http://local
   （可用 `diff-patch.settings-file` 改路径）；**弹框最下面一行会把这份 json 的实际路径显示出来**，方便备份或手动清理。
 - **最大补丁文件数量、视为文本的后缀不在设置弹框里改**，只认 `application.yml`（`diff-patch.default-max-patch-files` 默认 100、
   `diff-patch.text-extensions`），改完重启生效。
-  本次新增 + 修改的文件数超过该值时**不再生成补丁**，任务以失败结束并提示：
+  本次要写入补丁的文件数（新增 + 修改，已扣掉排除的）超过该值时**不再生成补丁**，任务以失败结束并提示：
   `本次差异文件 N 个，超过最大补丁文件数量 M 个。如果补丁文件太多建议升级版本，或联系项目作者郏高阳。`
+  「文件差异」这一步**不拦超限**（先让你看到全部差异，再自己排除），只有真点「生成补丁」时才拦。
 - 页面上的所有提示（保存成功、参数校验、格式不符等）都显示在**页面顶部居中**，不再出现在屏幕底部。
 - **弹框点旁边的空白不会关闭**，只能用「×」「取消」「保存」关，避免手一抖点偏丢掉已改的配置。
 - 版权说明只出现在**页面最下面一行小字**（设置弹框里不再放这段提示）：
@@ -268,8 +292,8 @@ java -jar target\diff-patch.jar          # 启动，浏览器打开 http://local
 `config.properties` / `config-ds.properties` / `redis.properties` 这类文件，在两版里内容基本都会变（库地址、密码、日志路径、
 连接池大小），但它们**通常不能跟着补丁一起覆盖** —— 部署环境里的这些值往往是现场调过的，覆盖过去就把生产配置冲了。
 
-设置里的「排除配置文件后缀」是一个勾选组，候选项来自 `diff-patch.config-extensions`，默认列了 8 个：
-`.properties` / `.yml` / `.yaml` / `.conf` / `.ini` / `.toml` / `.env` / `.cfg`。
+设置里的「排除配置文件后缀」是一个勾选组，候选项来自 `diff-patch.config-extensions`，默认列了 6 个：
+`.properties` / `.yml` / `.yaml` / `.conf` / `.ini` / `.cfg`（`.toml`、`.env` 这两个不常见的已去掉，需要的话按下面加回去）。
 
 - 勾上 `.properties` 后，凡是后缀命中的文件**照常比对**（不跳过、不改统计口径），只是命中差异时归为「已排除」：
   - 差异树上是一条灰标签「已排除」，点浮层能看到原类型、大小变化、两版哈希，以及为什么没进补丁；
@@ -309,7 +333,7 @@ java -jar target\diff-patch.jar          # 启动，浏览器打开 http://local
 >
 > 判断不只看文件大小：`.class` 字节不同就走结构比对，**哪怕新旧大小完全一样**（lambda 序号只差一位数字时经常这样）。
 
-再上一层的「忽略字符串拼接写法差异」（`ignore-concat-compile-noise`，默认关闭）会把
+再上一层的「忽略字符串拼接写法差异」（`ignore-concat-compile-noise`，**默认开启**）会把
 `ldc "日"; append(String); ldc "无数据"; append(String)` 折叠成 `ldc "日无数据"; append(String)` 后再比，
 所以那种「源码里一句话拆成两段常量写、重新编译后被 javac 折成一段」的 .class 也不会再被当成修改。
 折叠只认紧挨着的 `StringBuilder.append(String)`，文案本身真的变了（`日无数据` → `日有数据`）依旧算修改。
@@ -327,11 +351,13 @@ java -jar target\diff-patch.jar          # 启动，浏览器打开 http://local
   因此旧包是 GBK、新包是 UTF-8 也能正确对齐成「修改」而不是「删除 + 新增」。
 - 差异明细按目录做成树：同一个目录下的改动归到该目录节点下，目录行后面标着它下面的差异文件数，
   点目录可以展开 / 收起，页面还提供「展开全部 / 收起全部」，按路径过滤后仍保留层级。
+- 每个文件行、每个目录行右边都有「排除 / 恢复」：点一下就把它从这次补丁里去掉（目录是整目录），
+  再点就加回来；排除只影响这次生成，不改设置（详见上方「只做文件差异 + 在差异树上排除」）。
 - 明细超过 `max-detail-size` 时按「**新增 / 修改优先、删除排最后**」截断：删除项常常成千上万（旧包里残留的
   运行时临时文件），先保修改项，删除项只填剩下的名额；被省掉的删除条数会显示在「已删除」页签下，
   提示条也会写清楚省掉了多少条，完整清单始终在 `patch-manifest.txt` 里。
 
-![差异明细树](docs/file-tree.png)
+![差异明细树（每行右侧可排除 / 恢复）](docs/file-tree.png)
 - 提示：`WEB-INF/lib` 下的 jar 只要内容有任何变化就会整包进补丁（不做 jar 内 class 级别的细粒度 diff），
   版本号没变按「修改」、版本号变了按「版本变化」（并标出升级还是降级），补丁里都是整包替换。
   若需要「只替换 jar 里变动的 class」，后期可以再扩展一个 jar-in-war 比对模式。
@@ -357,10 +383,10 @@ diff-patch:
   ignore-line-endings: true
   # 忽略 .class 的编译噪音（调试信息 / @lombok.Generated / 常量池顺序 / lambda 序号），默认关闭
   ignore-class-compile-noise: false
-  # 连字符串拼接写法差异也当噪音（append("A")+append("B") 与 append("AB")），默认关闭
-  ignore-concat-compile-noise: false
+  # 连字符串拼接写法差异也当噪音（append("A")+append("B") 与 append("AB")），默认开启
+  ignore-concat-compile-noise: true
   # 「排除配置文件后缀」在设置弹框里可勾选的候选项（只认这里，可自行增删，重启生效）
-  config-extensions: [properties, yml, yaml, conf, ini, toml, env, cfg]
+  config-extensions: [properties, yml, yaml, conf, ini, cfg]
   # 上面候选项里默认勾选的（默认空 = 一个都不排除，行为与以前一致）
   exclude-config-extensions: []
   # 视为文本的后缀（只认这里，页面「设置」里只读展示、不给改）
@@ -385,8 +411,8 @@ diff-patch:
 | GET | `/api/ping` | 健康检查 |
 | GET | `/api/patch/env` | 运行环境（是否支持系统选择框、默认输出目录） |
 | GET | `/api/path/pick?type=dir\|file&ext=war` | 服务端弹出系统选择框，返回绝对路径（用户取消返回 `cancelled=true`） |
-| POST | `/api/patch/generate` | 提交任务，body: `{newPath, oldPath, outputDir, patchName}`，返回 `taskId` |
-| GET | `/api/patch/tasks/{id}` | 任务进度 / 结果（`state`=PENDING/RUNNING/SUCCESS/FAILED、`phase`、`result`；`result` 里有 `addedCount` / `modifiedCount` / `upgradedCount` / `jarUpgradeCount` / `jarDowngradeCount` / `excludedCount` / `deletedCount` / `unchangedCount` 与 `changes`，每条 `change` 的 `type` 为 `ADDED` / `MODIFIED` / `UPGRADED` / `DELETED` / `EXCLUDED`，并带 `size` / `oldSize` / `newSize` / `hash` / `oldHash` / `newHash` / `oldPath`；版本变化的还有 `oldVersion` / `newVersion` / `versionDirection`=`upgrade`\|`downgrade`\|`change`，已排除的还有 `excludedFrom`=`ADDED`\|`MODIFIED`\|`DELETED`） |
+| POST | `/api/patch/generate` | 提交任务，body: `{newPath, oldPath, outputDir, patchName, writePatch, excludedPaths, includedPaths}`，返回 `taskId`。`writePatch=false` 表示只做文件差异（不落盘，`outputDir` / `patchName` 可不传）；`excludedPaths` 是页面上手动排除的路径（目录以 `/` 结尾表示整目录），`includedPaths` 是「整目录排除后又单独放回」的文件 |
+| GET | `/api/patch/tasks/{id}` | 任务进度 / 结果（`state`=PENDING/RUNNING/SUCCESS/FAILED、`phase`、`result`；`result` 里有 `preview`（只比对没落盘）/ `addedCount` / `modifiedCount` / `upgradedCount` / `jarUpgradeCount` / `jarDowngradeCount` / `excludedCount` / `manualExcludedCount` / `patchFileCount`（= 新增 + 修改，已扣手动排除）/ `limitExceeded` / `deletedCount` / `unchangedCount` 与 `changes`，每条 `change` 的 `type` 为 `ADDED` / `MODIFIED` / `UPGRADED` / `DELETED` / `EXCLUDED`，并带 `size` / `oldSize` / `newSize` / `hash` / `oldHash` / `newHash` / `oldPath`；版本变化的还有 `oldVersion` / `newVersion` / `versionDirection`=`upgrade`\|`downgrade`\|`change`，已排除的还有 `excludedFrom`=`ADDED`\|`MODIFIED`\|`DELETED` 与 `excludeReason`=`config`\|`manual`） |
 | GET | `/api/patch/tasks/{id}/download` | 下载补丁 zip |
 | POST | `/api/patch/tasks/{id}/open` | 在资源管理器中打开补丁目录（`target`: `patchDir` / `zip`） |
 | GET | `/api/patch/tasks/{id}/text-diff?path=…` | **单个文本文件的内容对照数据**（点差异树里的「详情」时才调用）。`path` 必须在 `changes` 里，`type` 为 `MODIFIED`（左右两栏）、`ADDED`（单栏，`mode=added`）或「已排除」但原本是修改 / 新增的；返回 `viewable`（是否可看）、`message`（不可看的原因）、`mode`（`modified` / `added`）、`oldSize` / `newSize`、`oldLineCount` / `newLineCount`、`rows`（每行 `type`=`same`/`del`/`add`/`mod`、`oldNo` / `newNo`、`oldText` / `newText`、`oldHunk` / `newHunk` 为行内变动区间）、`stats`（`added` / `removed` / `modified`）、`coarse` |
@@ -405,7 +431,7 @@ src/main/java/net/transino/diffpatch
 ├── config/SettingsService.java        页面设置持久化（6 项：对比模式、忽略行分隔符、清单、class 编译差异、拼接写法差异、排除配置文件后缀；默认值取自 application.yml）
 ├── domain/                            请求、结果、差异记录、差异统计、任务状态
 ├── service
-│   ├── PatchGenerator.java            核心：扫描 → 比对 → jar 版本变化配对 → 排除配置文件后缀 → 算新旧哈希 → 写入补丁目录 → 打 zip + 清单
+│   ├── PatchGenerator.java            核心：扫描 → 比对 → jar 版本变化配对 → 排除配置文件后缀 → 手动排除 → 算新旧哈希 → （writePatch 时）写入补丁目录 → 打 zip + 清单
 │   ├── PatchTaskService.java          异步任务、进度、临时目录清理
 │   ├── PatchLimitExceededException.java 超过最大补丁文件数量（携带差异统计）
 │   ├── DesktopService.java            系统文件夹 / 文件选择框、打开资源管理器
@@ -451,7 +477,7 @@ pwsh -File tools\build-demo.ps1
 
 | 包 | 用途 |
 | --- | --- |
-| `demo-app-v1.war` / `demo-app-v2.war` | 常规对比：新增 2、修改 7（其中版本变化 1，`demo-core` 1.0.0 → 1.2.0 升级）、删除 1、未变化 3；设置里勾上 `.properties` 时变成新增 2、修改 6、已排除 1、删除 1、未变化 3 |
+| `demo-app-v1.war` / `demo-app-v2.war` | 常规对比：新增 2、修改 7（其中版本变化 1，`demo-core` 1.0.0 → 1.2.0 升级）、删除 1、未变化 3；设置里勾上 `.properties` 时变成新增 2、修改 6、已排除 1、删除 1、未变化 3；再在差异树里排除 `js/` 目录（并把 `js/utils.js` 单独放回）→ 生成补丁只写 7 个文件，`js/app.js` 与 `app.properties` 都不在补丁里 |
 | `demo-bulk-v1.war` / `demo-bulk-v2.war` | 25 个差异文件，用来试差异树、路径过滤、展开 / 收起 |
 | `demo-bulk320-v1.war` / `demo-bulk320-v2.war` | 320 个差异文件，超过上限（默认 300）时触发「差异详情」 |
 
@@ -471,10 +497,14 @@ pwsh -File tools\build-demo.ps1
   - war 对文件夹：顶层结构一致时正常比对（混合格式不再被拒绝）
   - zip 对 war：两个不同后缀的压缩包同样按解压后的内容比，jar 版本变化照常识别
   - 第一层目录 / 文件完全不同：应抛异常并说明两边第一层分别是什么，不生成任何产物
-  - 差异文件数超过「最大补丁文件数量」：应拒绝生成、零产物，并返回差异统计（供「差异详情」展示）
+  - 差异文件数超过「最大补丁文件数量」：生成补丁时应拒绝、零产物，并返回差异统计（供「差异详情」展示）
   - 明细超过 `max-detail-size`：新增 / 修改全部保留，删除项只填空余名额，并给出被省掉的删除条数
   - 输出目录留空：默认落在新版本来源的同级目录
   - 只有行分隔符不同的文本文件：不算修改、不进补丁，并计入「行分隔符已忽略」计数；仅差一个字节的 `.class` 仍算修改
   - jar 版本变化：版本号变大记「升级」、变小记「降级」（`1.3.7` → `1.3.6`），都算一次修改，清单里带上方向与版本号
   - 勾了「排除配置文件后缀」：命中的修改文件不进补丁、不计入新增 / 修改，统计进「已排除」并在清单里单列；内容没变的同类文件仍是「未变化」
+  - 只做文件差异（`writePatch=false`）：返回结果带 `preview`，`patchDir` / `zipFile` 为空，输出目录里一个文件都不产生
+  - 手动排除：`excludedPaths`（单文件 + 整目录）命中的条目标成 `EXCLUDED` + `excludeReason=manual`，不拷进补丁；
+    `includedPaths` 能把「整目录排除」里的单个文件放回
+  - 超过「最大补丁文件数量」：预览阶段不拦（只把 `limitExceeded` 置 true 让人先排除），只有 `writePatch=true` 时才抛异常
 - `ZipArchiveTest`：UTF-8 包正常读；GBK 打包（条目名不是 UTF-8、无 UTF-8 标志）的包能列出条目名、能解压出中文目录、能按路径读单个文件；条目不存在时给「压缩包里没有这个文件」

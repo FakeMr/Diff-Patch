@@ -55,6 +55,18 @@ public class PatchResult {
     /** 命中设置里「排除配置文件后缀」、因此没放进补丁的文件数（只在清单里提示） */
     private int excludedCount;
 
+    /** 用户在页面上手动排除的文件数（含按目录排除的整批文件） */
+    private int manualExcludedCount;
+
+    /** 本次会写进补丁的文件数（新增 + 修改，已扣掉手动排除的） */
+    private int patchFileCount;
+
+    /** 本次超过「最大补丁文件数量」上限 */
+    private boolean limitExceeded;
+
+    /** 只做了差异比对、没有生成补丁目录和压缩包 */
+    private boolean preview;
+
     private long unchangedCount;
 
     /** 内容只在行分隔符（CRLF / LF / CR）上不同、因此被忽略（不算修改）的文件数 */

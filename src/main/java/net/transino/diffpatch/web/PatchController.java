@@ -77,6 +77,10 @@ public class PatchController {
             return ResponseEntity.notFound().build();
         }
         PatchResult result = task.getResult();
+        if (result.getZipFile() == null) {
+            // 「文件差异」阶段不产出压缩包
+            return ResponseEntity.notFound().build();
+        }
         Path zip = Paths.get(result.getZipFile());
         if (!Files.isRegularFile(zip)) {
             return ResponseEntity.notFound().build();
@@ -100,6 +104,12 @@ public class PatchController {
         }
         String target = body != null && body.get("target") != null ? body.get("target") : "patchDir";
         PatchResult result = task.getResult();
+        if ("zip".equalsIgnoreCase(target) && result.getZipFile() == null) {
+            return ApiResponse.fail("本次只做了文件差异，没有生成补丁压缩包");
+        }
+        if (!"zip".equalsIgnoreCase(target) && result.getPatchDir() == null) {
+            return ApiResponse.fail("本次只做了文件差异，没有生成补丁目录；确认排除结果后点「生成补丁」");
+        }
         String path = "zip".equalsIgnoreCase(target) ? parentOf(result.getZipFile()) : result.getPatchDir();
         try {
             desktopService.openDirectory(path);

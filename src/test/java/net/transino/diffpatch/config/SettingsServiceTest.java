@@ -45,11 +45,11 @@ class SettingsServiceTest {
         assertThat(settingsService.getTextExtensions())
                 .isNotEmpty()
                 .contains("html", "css", "setting");
-        // 「忽略 class 编译差异」「忽略字符串拼接写法差异」默认关闭，保守：class 严格逐字节比
+        // 「忽略 class 编译差异」默认关闭，保守：class 严格逐字节比；「忽略字符串拼接写法差异」默认开启
         assertThat(settingsService.isDefaultIgnoreClassCompileNoise()).isFalse();
         assertThat(settingsService.isIgnoreClassCompileNoise()).isFalse();
-        assertThat(settingsService.isDefaultIgnoreConcatCompileNoise()).isFalse();
-        assertThat(settingsService.isIgnoreConcatCompileNoise()).isFalse();
+        assertThat(settingsService.isDefaultIgnoreConcatCompileNoise()).isTrue();
+        assertThat(settingsService.isIgnoreConcatCompileNoise()).isTrue();
     }
 
     @Test

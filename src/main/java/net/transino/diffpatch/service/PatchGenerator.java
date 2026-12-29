@@ -35,9 +35,11 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -165,27 +167,42 @@ public class PatchGenerator {
         int upgraded = pairJarUpgrades(changes);
 
         // 设置里勾选了「排除配置文件后缀」：这些文件的差异不进补丁，单独归为「已排除」（只在清单里提示）
-        int[] excludedCounts = applyConfigExclusions(changes);
-        int excluded = excludedCounts[0];
-        int excludedDeleted = excludedCounts[1];
+        applyConfigExclusions(changes);
 
         Collections.sort(changes, (a, b) -> a.getPath().compareTo(b.getPath()));
 
-        // 配对之后再统一统计（版本变化计入修改）
+        // 页面上手动排除的路径（单个文件 / 整个目录）：照常比对、照样出现在差异树里，但不写进补丁
+        int manualExcluded = applyManualExclusions(changes, request.getExcludedPaths(), request.getIncludedPaths());
+
+        // 配对之后再统一统计（版本变化计入修改；两类「已排除」分开算）
         int added = 0;
         int modified = 0;
         int deleted = 0;
         int jarUpgrade = 0;
         int jarDowngrade = 0;
+        int excludedConfig = 0;
+        int excludedManual = 0;
+        long excludedInNew = 0L;
         for (FileChange change : changes) {
-            if (change.getType() == ChangeType.ADDED) {
+            ChangeType type = change.getType();
+            if (type == ChangeType.ADDED) {
                 added++;
-            } else if (change.getType() == ChangeType.DELETED) {
+            } else if (type == ChangeType.DELETED) {
                 deleted++;
-            } else if (change.getType() != ChangeType.EXCLUDED) {
+            } else if (type == ChangeType.EXCLUDED) {
+                if ("manual".equals(change.getExcludeReason())) {
+                    excludedManual++;
+                } else {
+                    excludedConfig++;
+                }
+                if (change.getExcludedFrom() != ChangeType.DELETED) {
+                    // 新版本里有这个文件，但它既不进补丁也不算「未变化」
+                    excludedInNew++;
+                }
+            } else {
                 // MODIFIED 和 UPGRADED 都算修改
                 modified++;
-                if (change.getType() == ChangeType.UPGRADED) {
+                if (type == ChangeType.UPGRADED) {
                     if ("upgrade".equals(change.getVersionDirection())) {
                         jarUpgrade++;
                     } else if ("downgrade".equals(change.getVersionDirection())) {
@@ -194,64 +211,70 @@ public class PatchGenerator {
                 }
             }
         }
-        int excludedNew = excluded - excludedDeleted;
-        long unchanged = (long) newFiles.size() - added - modified - excludedNew;
+        long unchanged = (long) newFiles.size() - added - modified - excludedInNew;
 
         // 为每条差异补上新旧 SHA-256，页面点开文件时可以直接对比
         fillHashes(changes, newFiles, oldFiles, progress);
 
-        // 设置里的「最大补丁文件数量」上限校验
         int patchFileCount = added + modified;
         int maxPatchFiles = settingsService.getMaxPatchFiles();
-        if (patchFileCount > maxPatchFiles) {
+        boolean limitExceeded = patchFileCount > maxPatchFiles;
+        if (request.isWritePatch() && limitExceeded) {
             throw new PatchLimitExceededException("本次差异文件 " + patchFileCount + " 个，超过最大补丁文件数量 "
                     + maxPatchFiles + " 个。如果补丁文件太多建议升级版本，或联系项目作者郏高阳。",
                     new DiffSummary(newFiles.size(), oldFiles.size(), added, modified, deleted, unchanged, upgraded,
-                            excluded, jarUpgrade, jarDowngrade));
+                            excludedConfig + excludedManual, jarUpgrade, jarDowngrade));
         }
 
-        Path outputDir = resolveOutputDir(request.getOutputDir(), newer.getSource());
-        String baseName = resolvePatchName(request.getPatchName(), older.getSource());
-        Path patchDir = createPatchDir(outputDir, baseName);
-        Path zipFile = outputDir.resolve(patchDir.getFileName().toString() + ".zip");
-
-        progress.update("COPY", 0, changes.size(), "写入差异文件");
-        long copiedBytes = 0L;
-        long copyTotal = changes.size() - deleted - excluded;
-        long copied = 0L;
-        for (FileChange change : changes) {
-            if (!change.getType().isPatchable()) {
-                continue;
-            }
-            Path source = newFiles.get(change.getPath());
-            Path target = patchDir.resolve(toRelativePath(change.getPath()));
-            Files.createDirectories(target.getParent());
-            Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING);
-            copiedBytes += change.getNewSize();
-            copied++;
-            if (copied % 20 == 0 || copied == copyTotal) {
-                progress.update("COPY", copied, copyTotal, "写入文件 " + copied + " / " + copyTotal);
-            }
-        }
-
+        // 只做「文件差异」时不建目录、不写文件、不压 zip；确认排除结果后再点「生成补丁」才落盘
+        Path patchDir = null;
+        Path zipFile = null;
         Path manifestFile = null;
-        if (settingsService.isManifestEnabled()) {
-            progress.update("COPY", copyTotal, copyTotal, "生成补丁清单");
-            manifestFile = writeManifest(patchDir, request, newer, older, changes, added, modified, deleted,
-                    upgraded, excluded, jarUpgrade, jarDowngrade, lineEndingIgnored, classNoiseIgnored);
-        }
+        long copiedBytes = 0L;
+        long copied = 0L;
+        if (request.isWritePatch()) {
+            Path outputDir = resolveOutputDir(request.getOutputDir(), newer.getSource());
+            String baseName = resolvePatchName(request.getPatchName(), older.getSource());
+            patchDir = createPatchDir(outputDir, baseName);
+            zipFile = outputDir.resolve(patchDir.getFileName().toString() + ".zip");
 
-        progress.update("ZIP", 0, copied + (manifestFile == null ? 0 : 1), "压缩补丁包");
-        zipDirectory(patchDir, zipFile, (current, total) -> progress.update("ZIP", current, total,
-                "压缩文件 " + current + " / " + total));
+            progress.update("COPY", 0, changes.size(), "写入差异文件");
+            long copyTotal = patchFileCount;
+            for (FileChange change : changes) {
+                if (!change.getType().isPatchable()) {
+                    continue;
+                }
+                Path source = newFiles.get(change.getPath());
+                Path target = patchDir.resolve(toRelativePath(change.getPath()));
+                Files.createDirectories(target.getParent());
+                Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING);
+                copiedBytes += change.getNewSize();
+                copied++;
+                if (copied % 20 == 0 || copied == copyTotal) {
+                    progress.update("COPY", copied, copyTotal, "写入文件 " + copied + " / " + copyTotal);
+                }
+            }
+
+            if (settingsService.isManifestEnabled()) {
+                progress.update("COPY", copyTotal, copyTotal, "生成补丁清单");
+                manifestFile = writeManifest(patchDir, request, newer, older, changes, added, modified, deleted,
+                        upgraded, excludedConfig, excludedManual, jarUpgrade, jarDowngrade,
+                        lineEndingIgnored, classNoiseIgnored);
+            }
+
+            progress.update("ZIP", 0, copied + (manifestFile == null ? 0 : 1), "压缩补丁包");
+            zipDirectory(patchDir, zipFile, (current, total) -> progress.update("ZIP", current, total,
+                    "压缩文件 " + current + " / " + total));
+        }
 
         PatchResult result = new PatchResult();
+        result.setPreview(!request.isWritePatch());
         result.setNewSourceType(newer.getTypeName());
         result.setOldSourceType(older.getTypeName());
         result.setNewRoot(newer.getRoot().toString());
         result.setOldRoot(older.getRoot().toString());
-        result.setPatchDir(patchDir.toString());
-        result.setZipFile(zipFile.toString());
+        result.setPatchDir(patchDir == null ? null : patchDir.toString());
+        result.setZipFile(zipFile == null ? null : zipFile.toString());
         result.setManifestFile(manifestFile == null ? null : manifestFile.toString());
         result.setNewFileCount(newFiles.size());
         result.setOldFileCount(oldFiles.size());
@@ -261,12 +284,15 @@ public class PatchGenerator {
         result.setUpgradedCount(upgraded);
         result.setJarUpgradeCount(jarUpgrade);
         result.setJarDowngradeCount(jarDowngrade);
-        result.setExcludedCount(excluded);
+        result.setExcludedCount(excludedConfig);
+        result.setManualExcludedCount(excludedManual);
+        result.setPatchFileCount(patchFileCount);
+        result.setLimitExceeded(limitExceeded);
         result.setUnchangedCount(unchanged);
         result.setLineEndingIgnoredCount(lineEndingIgnored);
         result.setClassNoiseIgnoredCount(classNoiseIgnored);
         result.setCopiedBytes(copiedBytes);
-        result.setZipBytes(Files.size(zipFile));
+        result.setZipBytes(zipFile == null ? 0L : Files.size(zipFile));
         result.setDurationMs(System.currentTimeMillis() - startedAt);
 
         // 明细返回给页面时按条数截断，但截断顺序要「先保新增 / 修改，删除排最后」：
@@ -299,10 +325,12 @@ public class PatchGenerator {
         result.setDetailTruncated(truncated);
         result.setDetailDeletedOmitted(deletedChanges.size() - keptDeleted);
 
-        log.info("补丁生成完成: 新增 {} 个, 修改 {} 个（其中 jar 版本变化 {} 个：升级 {} / 降级 {}）, 删除 {} 个, "
-                        + "已排除(配置文件) {} 个, 仅行分隔符不同(已忽略) {} 个, class 编译差异(已忽略) {} 个, 输出 {}",
-                added, modified, upgraded, jarUpgrade, jarDowngrade, deleted, excluded,
-                lineEndingIgnored, classNoiseIgnored, patchDir);
+        log.info("{}完成: 新增 {} 个, 修改 {} 个（其中 jar 版本变化 {} 个：升级 {} / 降级 {}）, 删除 {} 个, "
+                        + "已排除(配置文件) {} 个, 已排除(手动) {} 个, 仅行分隔符不同(已忽略) {} 个, "
+                        + "class 编译差异(已忽略) {} 个, 输出 {}",
+                request.isWritePatch() ? "补丁生成" : "文件差异比对",
+                added, modified, upgraded, jarUpgrade, jarDowngrade, deleted, excludedConfig, excludedManual,
+                lineEndingIgnored, classNoiseIgnored, request.isWritePatch() ? patchDir : "（未生成补丁）");
         return result;
     }
 
@@ -502,6 +530,7 @@ public class PatchGenerator {
             boolean wasDeleted = change.getType() == ChangeType.DELETED;
             change.setExcludedFrom(change.getType());
             change.setType(ChangeType.EXCLUDED);
+            change.setExcludeReason("config");
             total++;
             if (wasDeleted) {
                 deleted++;
@@ -511,6 +540,87 @@ public class PatchGenerator {
             log.info("按设置里的排除后缀 {} 跳过了 {} 个配置文件（不放进补丁）", extensions, total);
         }
         return new int[]{total, deleted};
+    }
+
+    /**
+     * 应用页面上手动排除的路径。
+     *
+     * <p>排除项两种写法：以 {@code /} 结尾的当目录前缀（排除该目录下所有文件），否则当单个文件。</p>
+     *
+     * <p>{@code includedPaths} 是「排除整个目录后又单独恢复」的个别文件，优先级更高。</p>
+     *
+     * @return 被手动排除的条数
+     */
+    private int applyManualExclusions(List<FileChange> changes, List<String> excludedPaths,
+                                      List<String> includedPaths) {
+        if (excludedPaths == null || excludedPaths.isEmpty()) {
+            return 0;
+        }
+        Set<String> prefixes = new HashSet<String>();
+        Set<String> exact = new HashSet<String>();
+        for (String raw : excludedPaths) {
+            String value = normalizePath(raw);
+            if (value.isEmpty()) {
+                continue;
+            }
+            if (value.endsWith("/")) {
+                prefixes.add(value);
+            } else {
+                exact.add(value);
+            }
+        }
+        Set<String> reIncluded = new HashSet<String>();
+        if (includedPaths != null) {
+            for (String raw : includedPaths) {
+                String value = normalizePath(raw);
+                if (!value.isEmpty()) {
+                    reIncluded.add(value);
+                }
+            }
+        }
+        int total = 0;
+        for (FileChange change : changes) {
+            ChangeType type = change.getType();
+            if (type == ChangeType.DELETED || type == ChangeType.EXCLUDED) {
+                continue;
+            }
+            String path = change.getPath();
+            if (reIncluded.contains(path)) {
+                continue;
+            }
+            boolean hit = exact.contains(path);
+            if (!hit) {
+                for (String prefix : prefixes) {
+                    if (path.startsWith(prefix)) {
+                        hit = true;
+                        break;
+                    }
+                }
+            }
+            if (!hit) {
+                continue;
+            }
+            change.setExcludedFrom(type);
+            change.setType(ChangeType.EXCLUDED);
+            change.setExcludeReason("manual");
+            total++;
+        }
+        if (total > 0) {
+            log.info("手动排除了 {} 个差异文件（不放进补丁）", total);
+        }
+        return total;
+    }
+
+    /** 统一成 / 分隔、去掉首尾空白与开头的 ./ ；目录保留结尾的 / */
+    private static String normalizePath(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String value = raw.trim().replace('\\', '/');
+        while (value.startsWith("./")) {
+            value = value.substring(2);
+        }
+        return value;
     }
 
     /**
@@ -861,7 +971,7 @@ public class PatchGenerator {
 
     private Path writeManifest(Path patchDir, PatchRequest request, ResolvedSource newer, ResolvedSource older,
                                List<FileChange> changes, int added, int modified, int deleted, int upgraded,
-                               int excluded, int jarUpgrade, int jarDowngrade,
+                               int excludedConfig, int excludedManual, int jarUpgrade, int jarDowngrade,
                                long lineEndingIgnored, long classNoiseIgnored) throws IOException {
         Path manifest = patchDir.resolve("patch-manifest.txt");
         List<String> lines = new ArrayList<String>();
@@ -873,7 +983,8 @@ public class PatchGenerator {
                 + (upgraded > 0 ? "（其中 jar 版本变化: " + upgraded + " 个，升级 " + jarUpgrade
                 + " / 降级 " + jarDowngrade + "）" : "")
                 + "，删除: " + deleted + " 个"
-                + (excluded > 0 ? "，已排除(配置文件): " + excluded + " 个" : ""));
+                + (excludedConfig > 0 ? "，已排除(配置文件): " + excludedConfig + " 个" : "")
+                + (excludedManual > 0 ? "，已排除(手动): " + excludedManual + " 个" : ""));
         if (lineEndingIgnored > 0) {
             lines.add("仅行分隔符不同(CRLF/LF)，已忽略: " + lineEndingIgnored + " 个");
         }
@@ -884,9 +995,12 @@ public class PatchGenerator {
         lines.add("文件结构与被比较的来源保持一致，可直接覆盖到旧版本部署目录（或重新打包）。");
         lines.add("说明：[版本变化] 指同一目录下同一 artifact 的旧 jar 被新版本文件取代（按修改处理，补丁里放的是新文件），"
                 + "括号里给出方向与版本号（升级 / 降级）。");
-        if (excluded > 0) {
+        if (excludedConfig > 0) {
             lines.add("说明：[已排除] 命中设置里勾选的「排除配置文件后缀」，只在清单里提示，不放进补丁；"
                     + "这些文件通常要按各环境的实际配置手工合并。");
+        }
+        if (excludedManual > 0) {
+            lines.add("说明：[已排除(手动)] 生成时在页面上手动排除了这些文件 / 目录，本次没有放进补丁。");
         }
         lines.add("");
         lines.add("== 新增 / 修改 / 版本变化 ==");
@@ -912,11 +1026,11 @@ public class PatchGenerator {
                 }
             }
         }
-        if (excluded > 0) {
+        if (excludedConfig > 0) {
             lines.add("");
             lines.add("== 已排除（按后缀跳过，未放入补丁，需人工合并） ==");
             for (FileChange change : changes) {
-                if (change.getType() != ChangeType.EXCLUDED) {
+                if (!isExcludedBy(change, "config")) {
                     continue;
                 }
                 ChangeType from = change.getExcludedFrom();
@@ -927,8 +1041,29 @@ public class PatchGenerator {
                         + "  " + origin + "，后缀 ." + SettingsService.extensionOf(change.getPath()));
             }
         }
+        if (excludedManual > 0) {
+            lines.add("");
+            lines.add("== 已排除（手动排除，未放入补丁） ==");
+            for (FileChange change : changes) {
+                if (!isExcludedBy(change, "manual")) {
+                    continue;
+                }
+                ChangeType from = change.getExcludedFrom();
+                String origin = from == ChangeType.ADDED ? "新版本新增"
+                        : (from == ChangeType.UPGRADED ? "版本变化" : "两版内容不同");
+                lines.add("[已排除(手动)] " + change.getPath() + "  (" + change.getNewSize() + " bytes)"
+                        + "  " + origin);
+            }
+        }
         Files.write(manifest, lines, UTF8);
         return manifest;
+    }
+
+    /** 某条「已排除」是不是指定原因造成的 */
+    private static boolean isExcludedBy(FileChange change, String reason) {
+        return change.getType() == ChangeType.EXCLUDED
+                && (reason.equals(change.getExcludeReason())
+                || (change.getExcludeReason() == null && "config".equals(reason)));
     }
 
     /** 版本变化的补充说明：升级/降级 + 旧版本号 → 新版本号 */

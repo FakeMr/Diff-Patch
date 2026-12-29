@@ -716,6 +716,125 @@ class PatchGeneratorTest {
         }
     }
 
+    @Test
+    void shouldOnlyCompareWithoutWritingFilesWhenWritePatchIsFalse() throws IOException {
+        Path oldDir = tempDir.resolve("preview-old");
+        Path newDir = tempDir.resolve("preview-new");
+        Path outDir = tempDir.resolve("preview-out");
+        Files.createDirectories(outDir);
+
+        write(oldDir.resolve("WEB-INF/classes/com/demo/A.txt"), "old-a");
+        write(newDir.resolve("WEB-INF/classes/com/demo/A.txt"), "new-a");
+        write(newDir.resolve("WEB-INF/classes/com/demo/B.txt"), "brand-new-b");
+
+        PatchRequest request = requestOf(newDir, oldDir, outDir);
+        request.setWritePatch(false);
+
+        PatchResult result = patchGenerator.generate(request, tempDir.resolve("work-preview"),
+                (phase, current, total, message) -> { });
+
+        assertThat(result.isPreview()).isTrue();
+        assertThat(result.getPatchDir()).isNull();
+        assertThat(result.getZipFile()).isNull();
+        assertThat(result.getPatchFileCount()).isEqualTo(2);
+        assertThat(result.getAddedCount()).isEqualTo(1);
+        assertThat(result.getModifiedCount()).isEqualTo(1);
+        // 只比对不落盘：输出目录里不该出现任何东西
+        try (java.util.stream.Stream<Path> list = Files.list(outDir)) {
+            assertThat(list.count()).isZero();
+        }
+    }
+
+    @Test
+    void shouldApplyManualExclusionsAndKeepReIncludedFile() throws IOException {
+        Path oldDir = tempDir.resolve("manual-old");
+        Path newDir = tempDir.resolve("manual-new");
+        Path outDir = tempDir.resolve("manual-out");
+        Files.createDirectories(outDir);
+
+        write(oldDir.resolve("WEB-INF/classes/com/demo/A.txt"), "old-a");
+        write(oldDir.resolve("WEB-INF/classes/com/demo/B.txt"), "old-b");
+        write(newDir.resolve("WEB-INF/classes/com/demo/A.txt"), "new-a");
+        write(newDir.resolve("WEB-INF/classes/com/demo/B.txt"), "new-b");
+        write(newDir.resolve("WEB-INF/config/app.properties"), "p1");
+        write(newDir.resolve("WEB-INF/config/keep.txt"), "k1");
+
+        List<String> originalExcluded = new ArrayList<String>(settingsService.getExcludedExtensions());
+        settingsService.updateSettings(null, null, null, null, null, new ArrayList<String>());
+        try {
+            PatchRequest request = requestOf(newDir, oldDir, outDir);
+            // 排除单个文件 B.txt + 排除整个 WEB-INF/config/，但把里面的 keep.txt 单独加回来
+            request.setExcludedPaths(new ArrayList<String>(java.util.Arrays.asList(
+                    "WEB-INF/classes/com/demo/B.txt", "WEB-INF/config/")));
+            request.setIncludedPaths(new ArrayList<String>(
+                    java.util.Arrays.asList("WEB-INF/config/keep.txt")));
+
+            PatchResult result = patchGenerator.generate(request, tempDir.resolve("work-manual"),
+                    (phase, current, total, message) -> { });
+
+            assertThat(result.getAddedCount()).isEqualTo(1);      // keep.txt
+            assertThat(result.getModifiedCount()).isEqualTo(1);    // A.txt
+            assertThat(result.getManualExcludedCount()).isEqualTo(2); // B.txt + app.properties
+            assertThat(result.getPatchFileCount()).isEqualTo(2);
+
+            Map<String, ChangeType> types = new TreeMap<String, ChangeType>();
+            Map<String, String> reasons = new TreeMap<String, String>();
+            for (FileChange change : result.getChanges()) {
+                types.put(change.getPath(), change.getType());
+                reasons.put(change.getPath(), change.getExcludeReason());
+            }
+            assertThat(types)
+                    .containsEntry("WEB-INF/classes/com/demo/A.txt", ChangeType.MODIFIED)
+                    .containsEntry("WEB-INF/classes/com/demo/B.txt", ChangeType.EXCLUDED)
+                    .containsEntry("WEB-INF/config/app.properties", ChangeType.EXCLUDED)
+                    .containsEntry("WEB-INF/config/keep.txt", ChangeType.ADDED);
+            assertThat(reasons.get("WEB-INF/classes/com/demo/B.txt")).isEqualTo("manual");
+            assertThat(reasons.get("WEB-INF/config/app.properties")).isEqualTo("manual");
+
+            // 排掉的文件确实没写进补丁目录
+            Path patchDir = Paths.get(result.getPatchDir());
+            assertThat(patchDir.resolve("WEB-INF/classes/com/demo/B.txt")).doesNotExist();
+            assertThat(patchDir.resolve("WEB-INF/config/app.properties")).doesNotExist();
+            assertThat(patchDir.resolve("WEB-INF/config/keep.txt")).exists();
+            assertThat(patchDir.resolve("WEB-INF/classes/com/demo/A.txt")).exists();
+        } finally {
+            settingsService.updateSettings(null, null, null, null, null, originalExcluded);
+        }
+    }
+
+    @Test
+    void shouldNotBlockPreviewWhenPatchFileLimitExceeded() throws IOException {
+        int original = properties.getDefaultMaxPatchFiles();
+        try {
+            Path oldDir = tempDir.resolve("limit-old");
+            Path newDir = tempDir.resolve("limit-new");
+            Path outDir = tempDir.resolve("limit-out");
+            Files.createDirectories(outDir);
+            write(oldDir.resolve("WEB-INF/a.txt"), "a1");
+            write(oldDir.resolve("WEB-INF/b.txt"), "b1");
+            write(newDir.resolve("WEB-INF/a.txt"), "a2");
+            write(newDir.resolve("WEB-INF/b.txt"), "b2");
+            properties.setDefaultMaxPatchFiles(1);
+
+            // 预览阶段不拦：先让用户看到全部差异，再让他排除
+            PatchRequest preview = requestOf(newDir, oldDir, outDir);
+            preview.setWritePatch(false);
+            PatchResult previewResult = patchGenerator.generate(preview, tempDir.resolve("work-limit-p"),
+                    (phase, current, total, message) -> { });
+            assertThat(previewResult.isPreview()).isTrue();
+            assertThat(previewResult.isLimitExceeded()).isTrue();
+            assertThat(previewResult.getPatchFileCount()).isEqualTo(2);
+
+            // 真正生成时才拦
+            PatchRequest write = requestOf(newDir, oldDir, outDir);
+            assertThatThrownBy(() -> patchGenerator.generate(write, tempDir.resolve("work-limit-w"),
+                    (phase, current, total, message) -> { }))
+                    .isInstanceOf(PatchLimitExceededException.class);
+        } finally {
+            properties.setDefaultMaxPatchFiles(original);
+        }
+    }
+
     private PatchRequest requestOf(Path newDir, Path oldDir, Path outDir) {
         PatchRequest request = new PatchRequest();
         request.setNewPath(newDir.toString());
