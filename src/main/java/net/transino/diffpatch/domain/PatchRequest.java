@@ -37,7 +37,11 @@ public class PatchRequest {
      */
     private List<String> excludedPaths;
 
-    /** 手动排除后又被「恢复」回来的单个文件（优先级高于目录排除） */
+    /**
+     * 「放回名单」，优先级最高。两种来源：
+     * ① 排除了整个目录、又单独把里面的某个文件加回来；
+     * ② 命中了「排除配置文件后缀」被标成「已排除」的文件，这次想跟着补丁一起发布。
+     */
     private List<String> includedPaths;
 
     public List<String> getExcludedPaths() {

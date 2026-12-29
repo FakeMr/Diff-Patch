@@ -95,6 +95,8 @@ java -jar target\diff-patch.jar          # 启动，浏览器打开 http://local
 - 排除只影响**这次生成**：不发请求、不改设置，关掉页面就没了；点「生成补丁」时才把这份排除清单随请求发给服务端
   （`excludedPaths` / `includedPaths`），服务端照常比对、照常统计，只是不把这些文件拷进补丁目录，
   清单里单列一段「已排除（手动排除，未放入补丁）」。
+- **被「排除配置文件后缀」自动排掉的文件也能放回**：这类行右边同样有「恢复」，点一下显示「已放回」，
+  这一次就会跟着补丁发布（只影响本次，设置里勾的排除项不动）；放回后还可以点「排除」再排掉。
 
 ![差异预览态：可以先排除再生成补丁](docs/file-diff-mode.png)
 
@@ -118,7 +120,7 @@ java -jar target\diff-patch.jar          # 启动，浏览器打开 http://local
   勾上的后缀（`.properties` / `.yml` / `.yaml` / `.conf` / `.ini` / `.cfg`）在两版里内容不同时，
   **照常比对、照常出现在差异树里，但不会写进补丁**，差异树上标成「已排除」（灰标签），清单里单列一段提示。
   原因很实际：`config.properties` / `redis.properties` 这类文件在部署环境里常被现场改过（库地址、密码、日志路径），
-  补丁直接覆盖会把生产配置冲掉。真需要它跟着发布，就在设置里取消勾选。
+  补丁直接覆盖会把生产配置冲掉。真需要它跟着发布，就在设置里取消勾选，或者下次在差异树上点那条的「恢复」（只这一次带上）。
 - **视为文本的文件后缀**：弹框里只**只读展示**当前列表，值只认 `application.yml` 的 `diff-patch.text-extensions`（共 56 项），
   页面上不提供修改入口，改 yml 后重启生效；`.class / .jar` 等二进制后缀始终逐字节比。
 - 页面保存过的值优先于 `application.yml` 里的默认值，统一持久化在 `~/diff-patch/settings.json`
@@ -308,10 +310,13 @@ java -jar target\diff-patch.jar          # 启动，浏览器打开 http://local
 
 - **内容没变的文件不受影响**：还是按「未变化」算，不会因为后缀被排除就凭空出现在「已排除」里；
 - 旧版本有、新版本已删除的这类文件，也归到「已排除」而不是「删除」，避免误导成要去清理现场配置；
+- 单个文件这次要跟着发布：差异树上点它的「恢复」（行上显示「已放回」），本次就写进补丁、计入新增 / 修改，
+  「已排除配置」的数字同步减 1；设置里的勾选不变，下次生成还是按设置排除；
 - 默认一个都不勾：不配置就等于没有这个行为，和以前完全一致。
 
 > 想增删候选后缀就改 `application.yml` 的 `diff-patch.config-extensions`（重启生效）；想让某几个默认就勾上，
-> 改 `diff-patch.exclude-config-extensions`。真要某个配置文件跟着发布，取消勾选再生成一次即可。
+> 改 `diff-patch.exclude-config-extensions`。真要某个配置文件跟着发布，差异树上点「恢复」即可（只影响这一次），
+> 或者去设置里取消勾选。
 
 ### class 编译差异（`ignore-class-compile-noise`）
 
@@ -411,7 +416,7 @@ diff-patch:
 | GET | `/api/ping` | 健康检查 |
 | GET | `/api/patch/env` | 运行环境（是否支持系统选择框、默认输出目录） |
 | GET | `/api/path/pick?type=dir\|file&ext=war` | 服务端弹出系统选择框，返回绝对路径（用户取消返回 `cancelled=true`） |
-| POST | `/api/patch/generate` | 提交任务，body: `{newPath, oldPath, outputDir, patchName, writePatch, excludedPaths, includedPaths}`，返回 `taskId`。`writePatch=false` 表示只做文件差异（不落盘，`outputDir` / `patchName` 可不传）；`excludedPaths` 是页面上手动排除的路径（目录以 `/` 结尾表示整目录），`includedPaths` 是「整目录排除后又单独放回」的文件 |
+| POST | `/api/patch/generate` | 提交任务，body: `{newPath, oldPath, outputDir, patchName, writePatch, excludedPaths, includedPaths}`，返回 `taskId`。`writePatch=false` 表示只做文件差异（不落盘，`outputDir` / `patchName` 可不传）；`excludedPaths` 是页面上手动排除的路径（目录以 `/` 结尾表示整目录），`includedPaths` 是「整目录排除后又单独放回」或「被后缀排除的配置文件这次要带上」的文件 |
 | GET | `/api/patch/tasks/{id}` | 任务进度 / 结果（`state`=PENDING/RUNNING/SUCCESS/FAILED、`phase`、`result`；`result` 里有 `preview`（只比对没落盘）/ `addedCount` / `modifiedCount` / `upgradedCount` / `jarUpgradeCount` / `jarDowngradeCount` / `excludedCount` / `manualExcludedCount` / `patchFileCount`（= 新增 + 修改，已扣手动排除）/ `limitExceeded` / `deletedCount` / `unchangedCount` 与 `changes`，每条 `change` 的 `type` 为 `ADDED` / `MODIFIED` / `UPGRADED` / `DELETED` / `EXCLUDED`，并带 `size` / `oldSize` / `newSize` / `hash` / `oldHash` / `newHash` / `oldPath`；版本变化的还有 `oldVersion` / `newVersion` / `versionDirection`=`upgrade`\|`downgrade`\|`change`，已排除的还有 `excludedFrom`=`ADDED`\|`MODIFIED`\|`DELETED` 与 `excludeReason`=`config`\|`manual`） |
 | GET | `/api/patch/tasks/{id}/download` | 下载补丁 zip |
 | POST | `/api/patch/tasks/{id}/open` | 在资源管理器中打开补丁目录（`target`: `patchDir` / `zip`） |
@@ -477,7 +482,7 @@ pwsh -File tools\build-demo.ps1
 
 | 包 | 用途 |
 | --- | --- |
-| `demo-app-v1.war` / `demo-app-v2.war` | 常规对比：新增 2、修改 7（其中版本变化 1，`demo-core` 1.0.0 → 1.2.0 升级）、删除 1、未变化 3；设置里勾上 `.properties` 时变成新增 2、修改 6、已排除 1、删除 1、未变化 3；再在差异树里排除 `js/` 目录（并把 `js/utils.js` 单独放回）→ 生成补丁只写 7 个文件，`js/app.js` 与 `app.properties` 都不在补丁里 |
+| `demo-app-v1.war` / `demo-app-v2.war` | 常规对比：新增 2、修改 7（其中版本变化 1，`demo-core` 1.0.0 → 1.2.0 升级）、删除 1、未变化 3；设置里勾上 `.properties` 时变成新增 2、修改 6、已排除 1、删除 1、未变化 3；再在差异树里排除 `js/` 目录（并把 `js/utils.js` 单独放回）→ 生成补丁只写 7 个文件，`js/app.js` 与 `app.properties` 都不在补丁里；若再把 `app.properties` 点「恢复」，本次写 8 个文件（`app.js` 仍排除） |
 | `demo-bulk-v1.war` / `demo-bulk-v2.war` | 25 个差异文件，用来试差异树、路径过滤、展开 / 收起 |
 | `demo-bulk320-v1.war` / `demo-bulk320-v2.war` | 320 个差异文件，超过上限（默认 300）时触发「差异详情」 |
 
@@ -506,5 +511,6 @@ pwsh -File tools\build-demo.ps1
   - 只做文件差异（`writePatch=false`）：返回结果带 `preview`，`patchDir` / `zipFile` 为空，输出目录里一个文件都不产生
   - 手动排除：`excludedPaths`（单文件 + 整目录）命中的条目标成 `EXCLUDED` + `excludeReason=manual`，不拷进补丁；
     `includedPaths` 能把「整目录排除」里的单个文件放回
+  - 被「排除配置文件后缀」排掉的文件，用 `includedPaths` 放回后恢复成原来的修改 / 新增，正常写进补丁，`excludedCount` 同步减少
   - 超过「最大补丁文件数量」：预览阶段不拦（只把 `limitExceeded` 置 true 让人先排除），只有 `writePatch=true` 时才抛异常
 - `ZipArchiveTest`：UTF-8 包正常读；GBK 打包（条目名不是 UTF-8、无 UTF-8 标志）的包能列出条目名、能解压出中文目录、能按路径读单个文件；条目不存在时给「压缩包里没有这个文件」

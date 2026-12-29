@@ -430,23 +430,18 @@
     return state.excluded.indexOf(normalizePathText(dirPath) + "/") >= 0;
   }
 
-  /** 这条差异在页面上算不算「已排除」：配置后缀排除的永远算；手动排除的看当前选择 */
+  /** 这条差异在页面上算不算「已排除」 */
   function effectiveExcluded(change) {
-    if (change.type === "EXCLUDED" && change.excludeReason !== "manual") { return true; }
-    var type = baseType(change);
-    if (type === "DELETED" || type === "EXCLUDED") { return false; }
-    return isUserExcluded(change.path);
+    return rowType(change) === "EXCLUDED";
   }
 
-  /** 当前会写进补丁的条目（新增 + 修改 + 版本变化，且没被排除） */
+  /** 当前会写进补丁的条目：按页面当前的状态算（新增 + 修改 + 版本变化，没被排掉、或者已被放回） */
   function collectPatchable() {
     var result = state.result;
     if (!result) { return []; }
     return (result.changes || []).filter(function (change) {
-      var type = baseType(change);
-      if (type !== "ADDED" && type !== "MODIFIED" && type !== "UPGRADED") { return false; }
-      if (change.type === "EXCLUDED" && change.excludeReason !== "manual") { return false; }
-      return !isUserExcluded(change.path);
+      var type = rowType(change);
+      return type === "ADDED" || type === "MODIFIED" || type === "UPGRADED";
     });
   }
 
@@ -455,18 +450,19 @@
     var result = state.result;
     if (!result) { return; }
     var changes = result.changes || [];
-    var excluded = 0;
-    var added = 0, modified = 0;
+    var added = 0, modified = 0, manual = 0, config = 0;
     changes.forEach(function (change) {
-      var type = baseType(change);
-      if (type !== "ADDED" && type !== "MODIFIED" && type !== "UPGRADED") { return; }
-      if (change.type === "EXCLUDED" && change.excludeReason !== "manual") { return; }
-      if (isUserExcluded(change.path)) {
-        excluded++;
-      } else if (type === "ADDED") {
+      var type = rowType(change);
+      if (type === "ADDED") {
         added++;
-      } else {
+      } else if (type === "MODIFIED" || type === "UPGRADED") {
         modified++;
+      } else if (type === "EXCLUDED") {
+        if (change.type === "EXCLUDED" && change.excludeReason !== "manual") {
+          config++;
+        } else {
+          manual++;
+        }
       }
     });
     // 明细可能被截断：没返回的部分按服务端统计算，这里就不覆盖数字了
@@ -474,44 +470,44 @@
     if (!truncated) {
       $("sAdded").textContent = added;
       $("sModified").textContent = modified;
+      if ($("sExcluded")) { $("sExcluded").textContent = config; }
+      if ($("sManualExcluded")) { $("sManualExcluded").textContent = manual; }
     }
-    if ($("sManualExcluded")) {
-      $("sManualExcluded").textContent = truncated ? num(result.manualExcludedCount) : excluded;
-    }
-    $("tabCountChanged").textContent = "("
-      + (num($("sAdded").textContent) + num($("sModified").textContent)
-        + num(result.excludedCount) + excluded) + ")";
+    $("tabCountChanged").textContent = "(" + (added + modified + manual + config) + ")";
     $("tabCountDeleted").textContent = "(" + num(result.deletedCount) + ")";
     var patchable = collectPatchable().length;
     $("makePatchTip").textContent = patchable
-      ? "会写入补丁 " + patchable + " 个文件（新增 + 修改，已扣掉排除的）"
+      ? "会写入补丁 " + patchable + " 个文件（新增 + 修改，已扣掉排除的、加上放回的）"
       : "当前所有差异都被排除了，没有文件会写进补丁";
     $("btnMakePatch").disabled = !patchable || state.busy;
   }
 
-  /** 排除一条差异（文件） */
-  function excludeChange(change) {
-    var path = normalizePathText(change.path);
-    var idx = state.reIncluded.indexOf(path);
-    if (idx >= 0) { state.reIncluded.splice(idx, 1); }
-    if (state.excluded.indexOf(path) < 0) { state.excluded.push(path); }
-    afterExclusionChanged();
-  }
-
-  /** 恢复一条差异 */
-  function restoreChange(change) {
+  /** 把这一行放回补丁：手动排掉的从排除名单里去掉；被后缀排除的记进「放回名单」 */
+  function restoreRow(change) {
     var path = normalizePathText(change.path);
     var idx = state.excluded.indexOf(path);
     if (idx >= 0) { state.excluded.splice(idx, 1); }
-    // 被整目录排除的，单独把它加回「恢复名单」
     var coveredByDir = state.excluded.some(function (item) {
       return item.charAt(item.length - 1) === "/" && path.indexOf(item) === 0;
     });
-    if (coveredByDir && state.reIncluded.indexOf(path) < 0) { state.reIncluded.push(path); }
-    if (!coveredByDir) {
-      var j = state.reIncluded.indexOf(path);
-      if (j >= 0) { state.reIncluded.splice(j, 1); }
+    // 被后缀排除的、或者上面整目录被排掉的：都靠「放回名单」单独捞出来
+    if ((change.type === "EXCLUDED" || coveredByDir) && state.reIncluded.indexOf(path) < 0) {
+      state.reIncluded.push(path);
     }
+    afterExclusionChanged();
+  }
+
+  /** 把这一行从补丁里去掉：被后缀排除又放回来的，只是取消「放回」；其它情况记一条手动排除 */
+  function excludeRow(change) {
+    var path = normalizePathText(change.path);
+    var idx = state.reIncluded.indexOf(path);
+    if (change.type === "EXCLUDED") {
+      if (idx >= 0) { state.reIncluded.splice(idx, 1); }
+      afterExclusionChanged();
+      return;
+    }
+    if (idx >= 0) { state.reIncluded.splice(idx, 1); }
+    if (state.excluded.indexOf(path) < 0) { state.excluded.push(path); }
     afterExclusionChanged();
   }
 
@@ -574,16 +570,33 @@
 
   /** 哪些差异条目能点「详情」看内容：新增、修改，以及被排除掉但内容确实变了的 */
   function detailable(change) {
-    var type = baseType(change);
+    var type = rowType(change);
     if (type === "ADDED" || type === "MODIFIED") { return true; }
     if (change.type === "EXCLUDED") { return change.excludedFrom === "ADDED" || change.excludedFrom === "MODIFIED"; }
     return false;
   }
 
-  /** 手动排除的条目，类型仍按原类型（新增 / 修改 / 版本变化）看待，只是暂时不写进补丁 */
-  function baseType(change) {
-    if (change.type === "EXCLUDED" && change.excludeReason === "manual") {
-      return change.excludedFrom || "MODIFIED";
+  /** 当前是否按「放回名单」恢复了这个文件（整目录排除后单独放回，或后缀排除后想跟着发布） */
+  function isRestored(path) {
+    return state.reIncluded.indexOf(normalizePathText(path)) >= 0;
+  }
+
+  /**
+   * 这一行现在到底算哪一类：
+   * 被手动排除 / 被后缀排除的，看页面当前选择 —— 排着就是 EXCLUDED，放回来了就当它原本的类型（新增 / 修改 / 版本变化）。
+   */
+  function rowType(change) {
+    if (change.type === "EXCLUDED") {
+      var origin = change.excludedFrom || "MODIFIED";
+      if (change.excludeReason === "manual") {
+        return isUserExcluded(change.path) ? "EXCLUDED" : origin;
+      }
+      return isRestored(change.path) ? origin : "EXCLUDED";
+    }
+    // 页面刚排掉的（还没重新比对，服务端类型仍是新增 / 修改）也要当「已排除」看
+    if ((change.type === "ADDED" || change.type === "MODIFIED" || change.type === "UPGRADED")
+      && isUserExcluded(change.path)) {
+      return "EXCLUDED";
     }
     return change.type;
   }
@@ -606,10 +619,11 @@
     });
     node.files.sort(function (a, b) { return a.name.localeCompare(b.name, "zh"); }).forEach(function (item) {
       var change = item.change;
-      var type = baseType(change);
-      var manualExcluded = (type === "ADDED" || type === "MODIFIED" || type === "UPGRADED")
-        && isUserExcluded(change.path);
+      var type = rowType(change);
       var label = TYPE_LABEL[type] || type;
+      // 这一行现在是不是「被排着」：手动排掉的、按后缀排掉的（没放回）
+      var rowExcluded = type === "EXCLUDED";
+      var manualExcluded = rowExcluded && (change.type !== "EXCLUDED" || change.excludeReason === "manual");
       var size = (type === "DELETED" || (change.type === "EXCLUDED" && change.excludedFrom === "DELETED"))
         ? humanSize(change.oldSize) : humanSize(change.newSize);
       var oldTag = (type === "UPGRADED" && change.oldPath)
@@ -622,20 +636,24 @@
         ? '<button class="mini detail-btn" type="button" data-i="' + item.index
           + '" title="' + (type === "ADDED" ? "查看新增文件的内容（旧版本没有它）" : "左右对照查看这个文本文件改了哪些行")
           + '">详情</button>' : "";
-      // 排除 / 恢复：真会进补丁的类型（新增 / 修改 / 版本变化）才有意义；配置后缀排除的不给按钮
-      var excludeBtn = "";
-      if (type === "ADDED" || type === "MODIFIED" || type === "UPGRADED") {
-        excludeBtn = manualExcluded
-          ? '<button class="mini restore-btn" type="button" data-i="' + item.index
-            + '" title="重新加入补丁">恢复</button>'
-          : '<button class="mini exclude-btn" type="button" data-i="' + item.index
-            + '" title="这个文件不写进补丁">排除</button>';
+      // 排除 / 恢复按钮：会进补丁的三类，以及「按后缀排除、想这次跟着发布」的配置文件
+      var toggleBtn = "";
+      var originType = change.type === "EXCLUDED" ? (change.excludedFrom || "MODIFIED") : change.type;
+      var canToggle = originType === "ADDED" || originType === "MODIFIED" || originType === "UPGRADED";
+      if (canToggle && rowExcluded) {
+        toggleBtn = '<button class="mini restore-btn" type="button" data-i="' + item.index
+          + '" title="' + (manualExcluded ? "重新加入补丁" : "这次发布要带上这个文件（覆盖被后缀排除的设置）")
+          + '">恢复</button>';
+      } else if (canToggle) {
+        toggleBtn = '<button class="mini exclude-btn" type="button" data-i="' + item.index
+          + '" title="这个文件不写进补丁">排除</button>';
       }
-      var manualTag = manualExcluded ? '<span class="old-jar manual">已手动排除</span>' : "";
-      html += '<div class="tree-file' + (manualExcluded || change.type === "EXCLUDED" ? " excluded" : "")
+      var manualTag = manualExcluded ? '<span class="old-jar manual">已手动排除</span>'
+        : (rowExcluded ? "" : (change.type === "EXCLUDED" ? '<span class="old-jar manual">已放回</span>' : ""));
+      html += '<div class="tree-file' + (rowExcluded ? " excluded" : "")
         + '" data-i="' + item.index + '"' + indent + '>'
         + '<span class="badge ' + type + '">' + label + "</span>"
-        + '<span class="name">' + escapeHtml(item.name) + "</span>" + oldTag + versionTag + manualTag + excludeBtn + detailBtn
+        + '<span class="name">' + escapeHtml(item.name) + "</span>" + oldTag + versionTag + manualTag + toggleBtn + detailBtn
         + '<span class="num">' + size + "</span></div>";
     });
     return html;
@@ -726,7 +744,7 @@
       return;
     }
     state.popIndex = index;
-    var type = baseType(change);
+    var type = rowType(change);
     $("diffPopBadge").className = "badge " + type;
     $("diffPopBadge").textContent = TYPE_LABEL[type] || type;
     $("diffPopTitle").textContent = String(change.path || "").split("/").pop();
@@ -743,9 +761,11 @@
     }
     rows.push(diffRow("路径", change.path));
     if (type === "UPGRADED" && change.oldPath) { rows.push(diffRow("旧路径", change.oldPath)); }
-    var manualExcluded = change.type === "EXCLUDED" && change.excludeReason === "manual";
+    var manualExcluded = change.type === "EXCLUDED"
+      ? change.excludeReason === "manual"
+      : (type === "EXCLUDED");
     // 「有没有被排掉」按页面当前的选择算，不按上一次生成补丁时的结果，免得树和浮层显示不一致
-    var excludedNow = manualExcluded ? isUserExcluded(change.path) : change.type === "EXCLUDED";
+    var excludedNow = type === "EXCLUDED";
     if (change.type === "EXCLUDED") {
       var fromLabel = TYPE_LABEL[change.excludedFrom] || "变化";
       if (manualExcluded) {
@@ -755,8 +775,15 @@
           : "没有被排除，会写进补丁"));
       } else {
         rows.push(diffRow("原类型", fromLabel + "（命中排除后缀 ."
-          + String(change.path || "").split(".").pop() + "，未放进补丁）"));
+          + String(change.path || "").split(".").pop() + "，" + (excludedNow ? "未放进补丁" : "这次已放回补丁") + "）"));
+        rows.push(diffRow("排除状态", excludedNow
+          ? "按「排除配置文件后缀」自动排除，点「恢复」可以这次单独带上它"
+          : "已被页面放回，这次会写进补丁（设置里的勾选不受影响）"));
       }
+    }
+    if (change.type !== "EXCLUDED" && excludedNow) {
+      rows.push(diffRow("原类型", TYPE_LABEL[change.type] || change.type));
+      rows.push(diffRow("排除状态", "在差异树里手动排除，不会写进补丁（点「恢复」可加回）"));
     }
     rows.push(diffRow("大小", sizeCompareText(change, excludedNow)));
     rows.push(diffRow(type === "ADDED" ? "旧 SHA-256" : "旧 SHA-256",
@@ -765,8 +792,12 @@
     if (change.oldHash && change.newHash) {
       rows.push(diffRow("哈希是否相同", change.oldHash === change.newHash ? "相同" : "不同"));
     }
-    var note = hintOf(type);
-    if (manualExcluded && excludedNow) { note += " 当前这条已在差异树里排除，不会写进补丁。"; }
+    var note = (change.type !== "EXCLUDED" && type === "EXCLUDED")
+      ? "这次在差异树里手动排除了它，不会写进补丁；点「恢复」可以加回来。"
+      : hintOf(type);
+    if (manualExcluded && excludedNow && change.type === "EXCLUDED") {
+      note += " 当前这条已在差异树里排除，不会写进补丁。";
+    }
     rows.push('<p class="diff-note">' + escapeHtml(note) + "</p>");
     $("diffPopBody").innerHTML = rows.join("");
 
@@ -1015,7 +1046,7 @@
         var toggleIndex = Number(toggleBtn.getAttribute("data-i"));
         var change = state.popItems[toggleIndex];
         if (!change) { return; }
-        if (toggleBtn.classList.contains("restore-btn")) { restoreChange(change); } else { excludeChange(change); }
+        if (toggleBtn.classList.contains("restore-btn")) { restoreRow(change); } else { excludeRow(change); }
         return;
       }
       var fileRow = e.target.closest(".tree-file");

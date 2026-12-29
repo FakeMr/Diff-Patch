@@ -835,6 +835,48 @@ class PatchGeneratorTest {
         }
     }
 
+    @Test
+    void shouldRestoreConfigExcludedFileThroughIncludedPaths() throws IOException {
+        List<String> originalExcluded = new ArrayList<String>(settingsService.getExcludedExtensions());
+        settingsService.updateSettings(null, null, null, null, null,
+                new ArrayList<String>(java.util.Arrays.asList("properties")));
+        try {
+            Path oldDir = tempDir.resolve("restore-old");
+            Path newDir = tempDir.resolve("restore-new");
+            Path outDir = tempDir.resolve("restore-out");
+            Files.createDirectories(outDir);
+            write(oldDir.resolve("WEB-INF/classes/a.properties"), "a1");
+            write(oldDir.resolve("WEB-INF/classes/b.properties"), "b1");
+            write(newDir.resolve("WEB-INF/classes/a.properties"), "a2");
+            write(newDir.resolve("WEB-INF/classes/b.properties"), "b2");
+
+            // 两个配置文件都被后缀排除；页面把 a.properties 放回（要这次跟着发布），b.properties 保持排除
+            PatchRequest request = requestOf(newDir, oldDir, outDir);
+            request.setIncludedPaths(new ArrayList<String>(
+                    java.util.Arrays.asList("WEB-INF/classes/a.properties")));
+
+            PatchResult result = patchGenerator.generate(request, tempDir.resolve("work-restore"),
+                    (phase, current, total, message) -> { });
+
+            Map<String, ChangeType> types = new TreeMap<String, ChangeType>();
+            for (FileChange change : result.getChanges()) {
+                types.put(change.getPath(), change.getType());
+            }
+            assertThat(types)
+                    .containsEntry("WEB-INF/classes/a.properties", ChangeType.MODIFIED)
+                    .containsEntry("WEB-INF/classes/b.properties", ChangeType.EXCLUDED);
+            assertThat(result.getModifiedCount()).isEqualTo(1);
+            assertThat(result.getExcludedCount()).isEqualTo(1);
+            assertThat(result.getPatchFileCount()).isEqualTo(1);
+
+            Path patchDir = Paths.get(result.getPatchDir());
+            assertThat(patchDir.resolve("WEB-INF/classes/a.properties")).exists();
+            assertThat(patchDir.resolve("WEB-INF/classes/b.properties")).doesNotExist();
+        } finally {
+            settingsService.updateSettings(null, null, null, null, null, originalExcluded);
+        }
+    }
+
     private PatchRequest requestOf(Path newDir, Path oldDir, Path outDir) {
         PatchRequest request = new PatchRequest();
         request.setNewPath(newDir.toString());

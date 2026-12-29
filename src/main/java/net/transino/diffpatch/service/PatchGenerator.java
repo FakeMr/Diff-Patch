@@ -543,32 +543,17 @@ public class PatchGenerator {
     }
 
     /**
-     * 应用页面上手动排除的路径。
+     * 应用页面上手动排除的路径，并把「恢复」的文件放回补丁。
      *
      * <p>排除项两种写法：以 {@code /} 结尾的当目录前缀（排除该目录下所有文件），否则当单个文件。</p>
      *
-     * <p>{@code includedPaths} 是「排除整个目录后又单独恢复」的个别文件，优先级更高。</p>
+     * <p>{@code includedPaths} 是优先级更高的「放回名单」：既用于「排除整个目录后又单独恢复」的个别文件，
+     * 也用于「按后缀被自动排除（已排除）但这次想跟着发布」的配置文件。</p>
      *
      * @return 被手动排除的条数
      */
     private int applyManualExclusions(List<FileChange> changes, List<String> excludedPaths,
                                       List<String> includedPaths) {
-        if (excludedPaths == null || excludedPaths.isEmpty()) {
-            return 0;
-        }
-        Set<String> prefixes = new HashSet<String>();
-        Set<String> exact = new HashSet<String>();
-        for (String raw : excludedPaths) {
-            String value = normalizePath(raw);
-            if (value.isEmpty()) {
-                continue;
-            }
-            if (value.endsWith("/")) {
-                prefixes.add(value);
-            } else {
-                exact.add(value);
-            }
-        }
         Set<String> reIncluded = new HashSet<String>();
         if (includedPaths != null) {
             for (String raw : includedPaths) {
@@ -578,14 +563,39 @@ public class PatchGenerator {
                 }
             }
         }
+        if ((excludedPaths == null || excludedPaths.isEmpty()) && reIncluded.isEmpty()) {
+            return 0;
+        }
+        Set<String> prefixes = new HashSet<String>();
+        Set<String> exact = new HashSet<String>();
+        if (excludedPaths != null) {
+            for (String raw : excludedPaths) {
+                String value = normalizePath(raw);
+                if (value.isEmpty()) {
+                    continue;
+                }
+                if (value.endsWith("/")) {
+                    prefixes.add(value);
+                } else {
+                    exact.add(value);
+                }
+            }
+        }
         int total = 0;
+        int restored = 0;
         for (FileChange change : changes) {
             ChangeType type = change.getType();
-            if (type == ChangeType.DELETED || type == ChangeType.EXCLUDED) {
+            String path = change.getPath();
+            // 恢复名单优先级最高：按后缀被自动排除的配置文件，放回它本来的类型（新增 / 修改 / 版本变化）
+            if (reIncluded.contains(path)) {
+                if (type == ChangeType.EXCLUDED && change.getExcludedFrom() != ChangeType.DELETED) {
+                    change.setType(change.getExcludedFrom());
+                    change.setExcludeReason(null);
+                    restored++;
+                }
                 continue;
             }
-            String path = change.getPath();
-            if (reIncluded.contains(path)) {
+            if (type == ChangeType.DELETED || type == ChangeType.EXCLUDED) {
                 continue;
             }
             boolean hit = exact.contains(path);
@@ -607,6 +617,9 @@ public class PatchGenerator {
         }
         if (total > 0) {
             log.info("手动排除了 {} 个差异文件（不放进补丁）", total);
+        }
+        if (restored > 0) {
+            log.info("按页面选择恢复了 {} 个原本被排除的文件（放回补丁）", restored);
         }
         return total;
     }
