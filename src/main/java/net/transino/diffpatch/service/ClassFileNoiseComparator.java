@@ -14,8 +14,13 @@ import org.objectweb.asm.TypePath;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * .class 文件的「编译噪音」比对器。
@@ -26,7 +31,12 @@ import java.util.Map;
  *   <li>LocalVariableTable 里 Start / Length 的偏移；</li>
  *   <li>RuntimeInvisibleAnnotations（CLASS 保留，如 Lombok 的 {@code @Generated}）：运行时不可见；</li>
  *   <li>常量池条目的顺序与编号；</li>
- *   <li>StackMapTable（由字节码推导，字节码一致就不会有实质差异）。</li>
+ *   <li>StackMapTable（由字节码推导，字节码一致就不会有实质差异）；</li>
+ *   <li>javac 自己起的合成方法名里的序号（{@code lambda$foo$0} / {@code lambda$foo$12}、{@code access$000}）：
+ *       名字不是源码写的，序号只跟同一类里 lambda / 访问桥的个数与生成顺序有关，换个编译环境就会变；
+ *       方法声明、同类调用、{@code invokedynamic} 引导参数、匿名类的 {@code OuterClass} 记录里都会出现这个名字；</li>
+ *   <li>字段 / 方法在 class 文件里的先后顺序（由源码里的书写顺序和编译环境决定，不影响运行）；</li>
+ *   <li>只被局部变量表范围引用的标签（没有跳转 / 异常表指向它），以及合成方法内部的局部变量表。</li>
  * </ul>
  *
  * <p>会真正影响运行的内容一律参与比对，有一处不同就判定为「确实修改」：</p>
@@ -36,7 +46,7 @@ import java.util.Map;
  *   <li>全部字节码指令（含 ldc 的字符串 / 数字常量、方法引用、lambda 引导方法）；</li>
  *   <li>RuntimeVisible 注解及其参数（Spring 的 {@code @Autowired} 这类，反射可见）；</li>
  *   <li>MethodParameters（编译 {@code -parameters} 后的参数名，Spring / MyBatis 会读）；</li>
- *   <li>LocalVariableTable 的 Name / Signature / Slot（未编译 -parameters 时 Spring 用它推断参数名）。</li>
+ *   <li>LocalVariableTable 的 Name / Slot / 描述符（泛型签名 LocalVariableTypeTable 只给调试器看，不参与比对）。</li>
  * </ul>
  */
 public final class ClassFileNoiseComparator {
@@ -59,14 +69,37 @@ public final class ClassFileNoiseComparator {
     }
 
     private static String canonicalize(byte[] classBytes) {
-        StringBuilder builder = new StringBuilder(4096);
         ClassReader reader = new ClassReader(classBytes);
-        reader.accept(new CanonicalClassVisitor(builder), ClassReader.SKIP_FRAMES);
-        return builder.toString();
+        CanonicalClassVisitor visitor = new CanonicalClassVisitor();
+        reader.accept(visitor, ClassReader.SKIP_FRAMES);
+        return visitor.render();
     }
 
     private static String safe(Object value) {
         return value == null ? "-" : String.valueOf(value);
+    }
+
+    /** javac 给 lambda 生成的合成方法名：lambda$<外层方法>$<序号>，序号随编译环境变 */
+    private static final Pattern LAMBDA_METHOD = Pattern.compile("^(lambda\\$.+\\$)\\d+$");
+
+    /** javac 给私有成员生成的访问桥：access$000，序号随成员顺序变 */
+    private static final Pattern ACCESSOR_METHOD = Pattern.compile("^access\\$\\d+$");
+
+    /**
+     * 把 javac 自己起的合成方法名里的序号抹掉：{@code lambda$foo$12} 和 {@code lambda$foo$0} 视为同一个方法。
+     */
+    static String syntheticName(String name) {
+        if (name == null || name.isEmpty()) {
+            return name;
+        }
+        Matcher lambda = LAMBDA_METHOD.matcher(name);
+        if (lambda.matches()) {
+            return lambda.group(1) + "*";
+        }
+        if (ACCESSOR_METHOD.matcher(name).matches()) {
+            return "access$*";
+        }
+        return name;
     }
 
     private static String join(String[] values) {
@@ -81,6 +114,15 @@ public final class ClassFileNoiseComparator {
             builder.append(value);
         }
         return builder.toString();
+    }
+
+    /** 方法引用（lambda 的引导参数等）：名字同样走合成名归一化 */
+    private static String handle(Handle handle) {
+        if (handle == null) {
+            return "-";
+        }
+        return handle.getTag() + "|" + safe(handle.getOwner()) + "|" + safe(syntheticName(handle.getName()))
+                + "|" + safe(handle.getDesc()) + "|" + handle.isInterface();
     }
 
     /** 只保留 RUNTIME 可见注解；CLASS 保留（如 @Generated）直接忽略 */
@@ -109,7 +151,8 @@ public final class ClassFileNoiseComparator {
         @Override
         public void visit(String name, Object value) {
             builder.append(prefix).append("value|").append(safe(name)).append('=')
-                    .append(value instanceof org.objectweb.asm.Type ? ((org.objectweb.asm.Type) value).getDescriptor() : safe(value))
+                    .append(value instanceof org.objectweb.asm.Type
+                            ? ((org.objectweb.asm.Type) value).getDescriptor() : safe(value))
                     .append('\n');
         }
 
@@ -134,17 +177,31 @@ public final class ClassFileNoiseComparator {
 
     private static final class CanonicalClassVisitor extends ClassVisitor {
 
-        private final StringBuilder builder;
+        /** 类级信息（版本 / 类名 / 父类 / 接口 / 类注解 / 内部类表），顺序无关，直接拼 */
+        private final StringBuilder header = new StringBuilder(1024);
 
-        CanonicalClassVisitor(StringBuilder builder) {
+        /** 字段与方法各成一块，最后按块排序后再拼：成员在 class 里的先后顺序不算差异 */
+        private final List<String> blocks = new ArrayList<String>();
+
+        CanonicalClassVisitor() {
             super(Opcodes.ASM9);
-            this.builder = builder;
+        }
+
+        String render() {
+            List<String> sorted = new ArrayList<String>(blocks);
+            Collections.sort(sorted);
+            StringBuilder builder = new StringBuilder(header.length() + 256);
+            builder.append(header);
+            for (String block : sorted) {
+                builder.append(block);
+            }
+            return builder.toString();
         }
 
         @Override
         public void visit(int version, int access, String name, String signature,
                           String superName, String[] interfaces) {
-            builder.append("class|").append(version).append('|').append(access).append('|')
+            header.append("class|").append(version).append('|').append(access).append('|')
                     .append(safe(name)).append('|').append(safe(signature)).append('|')
                     .append(safe(superName)).append('|').append(join(interfaces)).append('\n');
         }
@@ -156,19 +213,20 @@ public final class ClassFileNoiseComparator {
 
         @Override
         public void visitOuterClass(String owner, String name, String descriptor) {
-            builder.append("outer|").append(safe(owner)).append('|').append(safe(name)).append('|')
+            // 匿名类会记着「我是哪个方法里定义的」；方法是合成 lambda 时，名字里的序号同样要抹掉
+            header.append("outer|").append(safe(owner)).append('|').append(safe(syntheticName(name))).append('|')
                     .append(safe(descriptor)).append('\n');
         }
 
         @Override
         public AnnotationVisitor visitAnnotation(String descriptor, boolean visible) {
-            return annotationVisitor(builder, "annotation|", descriptor, visible);
+            return annotationVisitor(header, "annotation|", descriptor, visible);
         }
 
         @Override
         public AnnotationVisitor visitTypeAnnotation(int typeRef, TypePath typePath,
                                                     String descriptor, boolean visible) {
-            return annotationVisitor(builder, "type-annotation|", descriptor, visible);
+            return annotationVisitor(header, "type-annotation|", descriptor, visible);
         }
 
         @Override
@@ -178,19 +236,25 @@ public final class ClassFileNoiseComparator {
 
         @Override
         public void visitInnerClass(String name, String outerName, String innerName, int access) {
-            builder.append("inner|").append(safe(name)).append('|').append(safe(outerName)).append('|')
+            header.append("inner|").append(safe(name)).append('|').append(safe(outerName)).append('|')
                     .append(safe(innerName)).append('|').append(access).append('\n');
         }
 
         @Override
         public FieldVisitor visitField(int access, String name, String descriptor, String signature, Object value) {
-            builder.append("field|").append(access).append('|').append(safe(name)).append('|')
+            final StringBuilder block = new StringBuilder(128);
+            block.append("field|").append(access).append('|').append(safe(name)).append('|')
                     .append(safe(descriptor)).append('|').append(safe(signature)).append('|')
                     .append(safe(value)).append('\n');
             return new FieldVisitor(Opcodes.ASM9) {
                 @Override
                 public AnnotationVisitor visitAnnotation(String annotationDescriptor, boolean visible) {
-                    return annotationVisitor(builder, "  field-annotation|", annotationDescriptor, visible);
+                    return annotationVisitor(block, "  field-annotation|", annotationDescriptor, visible);
+                }
+
+                @Override
+                public void visitEnd() {
+                    blocks.add(block.toString());
                 }
             };
         }
@@ -198,24 +262,45 @@ public final class ClassFileNoiseComparator {
         @Override
         public MethodVisitor visitMethod(int access, String name, String descriptor,
                                          String signature, String[] exceptions) {
-            builder.append("method|").append(access).append('|').append(safe(name)).append('|')
+            final StringBuilder block = new StringBuilder(512);
+            block.append("method|").append(access).append('|').append(safe(syntheticName(name))).append('|')
                     .append(safe(descriptor)).append('|').append(safe(signature)).append('|')
                     .append(join(exceptions)).append('\n');
-            return new CanonicalMethodVisitor(builder);
+            final boolean synthetic = (access & Opcodes.ACC_SYNTHETIC) != 0;
+            return new CanonicalMethodVisitor(block, synthetic) {
+                @Override
+                public void visitEnd() {
+                    block.append(render());
+                    blocks.add(block.toString());
+                }
+            };
         }
     }
 
-    private static final class CanonicalMethodVisitor extends MethodVisitor {
+    private static class CanonicalMethodVisitor extends MethodVisitor {
 
+        /** 方法头与反射可见注解（在字节码之前出现），直接拼在这块里 */
         private final StringBuilder builder;
+
+        /** 字节码部分按片段收集：普通字符串原样输出，Label 只在被跳转 / try-catch 引用时才输出 */
+        private final List<Object> parts = new ArrayList<Object>();
+
+        /** 合成方法（lambda 体、访问桥）：它们的局部变量表只是调试信息，运行时没人读 */
+        private final boolean synthetic;
 
         private final Map<Label, Integer> labels = new IdentityHashMap<Label, Integer>();
 
-        CanonicalMethodVisitor(StringBuilder builder) {
+        CanonicalMethodVisitor(StringBuilder builder, boolean synthetic) {
             super(Opcodes.ASM9);
             this.builder = builder;
+            this.synthetic = synthetic;
         }
 
+        private void add(String line) {
+            parts.add(line);
+        }
+
+        /** 标签编号只在「被引用」时分配：引用顺序在等价代码里一致，编号也就一致 */
         private int labelId(Label label) {
             Integer id = labels.get(label);
             if (id == null) {
@@ -225,9 +310,25 @@ public final class ClassFileNoiseComparator {
             return id;
         }
 
+        /** 收尾：把片段拼成文本；没被任何跳转 / 异常表引用的标签直接丢掉（只为局部变量表范围服务） */
+        String render() {
+            StringBuilder out = new StringBuilder(1024);
+            for (Object part : parts) {
+                if (part instanceof Label) {
+                    Integer id = labels.get(part);
+                    if (id != null) {
+                        out.append("  label|").append(id).append('\n');
+                    }
+                } else {
+                    out.append((String) part);
+                }
+            }
+            return out.toString();
+        }
+
         @Override
         public void visitParameter(String name, int access) {
-            builder.append("  param|").append(safe(name)).append('|').append(access).append('\n');
+            add("  param|" + safe(name) + "|" + access + "\n");
         }
 
         @Override
@@ -242,114 +343,119 @@ public final class ClassFileNoiseComparator {
 
         @Override
         public void visitCode() {
-            builder.append("  code|").append('\n');
+            add("  code|\n");
         }
 
         @Override
         public void visitInsn(int opcode) {
-            builder.append("  insn|").append(opcode).append('\n');
+            add("  insn|" + opcode + "\n");
         }
 
         @Override
         public void visitIntInsn(int opcode, int operand) {
-            builder.append("  int|").append(opcode).append('|').append(operand).append('\n');
+            add("  int|" + opcode + "|" + operand + "\n");
         }
 
         @Override
         public void visitVarInsn(int opcode, int var) {
-            builder.append("  var|").append(opcode).append('|').append(var).append('\n');
+            add("  var|" + opcode + "|" + var + "\n");
         }
 
         @Override
         public void visitTypeInsn(int opcode, String type) {
-            builder.append("  type|").append(opcode).append('|').append(safe(type)).append('\n');
+            add("  type|" + opcode + "|" + safe(type) + "\n");
         }
 
         @Override
         public void visitFieldInsn(int opcode, String owner, String name, String descriptor) {
-            builder.append("  field|").append(opcode).append('|').append(safe(owner)).append('|')
-                    .append(safe(name)).append('|').append(safe(descriptor)).append('\n');
+            add("  field|" + opcode + "|" + safe(owner) + "|" + safe(name) + "|" + safe(descriptor) + "\n");
         }
 
         @Override
         public void visitMethodInsn(int opcode, String owner, String name, String descriptor, boolean isInterface) {
-            builder.append("  call|").append(opcode).append('|').append(safe(owner)).append('|')
-                    .append(safe(name)).append('|').append(safe(descriptor)).append('|')
-                    .append(isInterface).append('\n');
+            add("  call|" + opcode + "|" + safe(owner) + "|" + safe(syntheticName(name)) + "|"
+                    + safe(descriptor) + "|" + isInterface + "\n");
         }
 
         @Override
         public void visitInvokeDynamicInsn(String name, String descriptor, Handle bootstrapMethodHandle,
                                            Object... bootstrapMethodArguments) {
-            builder.append("  indy|").append(safe(name)).append('|').append(safe(descriptor)).append('|')
-                    .append(safe(bootstrapMethodHandle));
+            StringBuilder line = new StringBuilder("  indy|").append(safe(name)).append('|').append(safe(descriptor))
+                    .append('|').append(handle(bootstrapMethodHandle));
             if (bootstrapMethodArguments != null) {
                 for (Object argument : bootstrapMethodArguments) {
-                    builder.append('|').append(safe(argument));
+                    line.append('|').append(argument instanceof Handle ? handle((Handle) argument) : safe(argument));
                 }
             }
-            builder.append('\n');
+            line.append('\n');
+            add(line.toString());
         }
 
         @Override
         public void visitJumpInsn(int opcode, Label label) {
-            builder.append("  jump|").append(opcode).append('|').append(labelId(label)).append('\n');
+            add("  jump|" + opcode + "|" + labelId(label) + "\n");
         }
 
         @Override
         public void visitLabel(Label label) {
-            builder.append("  label|").append(labelId(label)).append('\n');
+            parts.add(label);
         }
 
         @Override
         public void visitLdcInsn(Object value) {
-            builder.append("  ldc|").append(safe(value)).append('\n');
+            add("  ldc|" + safe(value) + "\n");
         }
 
         @Override
         public void visitIincInsn(int var, int increment) {
-            builder.append("  iinc|").append(var).append('|').append(increment).append('\n');
+            add("  iinc|" + var + "|" + increment + "\n");
         }
 
         @Override
-        public void visitTableSwitchInsn(int min, int max, Label dflt, Label... labels) {
-            builder.append("  table-switch|").append(min).append('|').append(max).append('|')
-                    .append(labelId(dflt));
-            for (Label label : labels) {
-                builder.append('|').append(labelId(label));
+        public void visitTableSwitchInsn(int min, int max, Label dflt, Label... switchLabels) {
+            StringBuilder line = new StringBuilder("  table-switch|").append(min).append('|').append(max)
+                    .append('|').append(labelId(dflt));
+            for (Label label : switchLabels) {
+                line.append('|').append(labelId(label));
             }
-            builder.append('\n');
+            line.append('\n');
+            add(line.toString());
         }
 
         @Override
-        public void visitLookupSwitchInsn(Label dflt, int[] keys, Label[] labels) {
-            builder.append("  lookup-switch|").append(labelId(dflt));
+        public void visitLookupSwitchInsn(Label dflt, int[] keys, Label[] switchLabels) {
+            StringBuilder line = new StringBuilder("  lookup-switch|").append(labelId(dflt));
             for (int i = 0; i < keys.length; i++) {
-                builder.append('|').append(keys[i]).append(':').append(labelId(labels[i]));
+                line.append('|').append(keys[i]).append(':').append(labelId(switchLabels[i]));
             }
-            builder.append('\n');
+            line.append('\n');
+            add(line.toString());
         }
 
         @Override
         public void visitMultiANewArrayInsn(String descriptor, int numDimensions) {
-            builder.append("  multianewarray|").append(safe(descriptor)).append('|').append(numDimensions).append('\n');
+            add("  multianewarray|" + safe(descriptor) + "|" + numDimensions + "\n");
         }
 
         @Override
         public void visitTryCatchBlock(Label start, Label end, Label handler, String type) {
-            builder.append("  try-catch|").append(labelId(start)).append('|').append(labelId(end)).append('|')
-                    .append(labelId(handler)).append('|').append(safe(type)).append('\n');
+            add("  try-catch|" + labelId(start) + "|" + labelId(end) + "|" + labelId(handler) + "|"
+                    + safe(type) + "\n");
         }
 
         /**
-         * 局部变量表：只比名字 / 描述符 / 签名 / 槽位，Start、Length 的偏移属于调试信息忽略。
+         * 局部变量表：只比名字 / 描述符 / 槽位；Start / Length 的偏移和泛型签名（LocalVariableTypeTable）
+         * 只给调试器看，忽略。
          * 名字必须比 —— 没有编译 -parameters 时 Spring 会用它推断方法参数名。
          */
         @Override
         public void visitLocalVariable(String name, String descriptor, String signature,
                                        Label start, Label end, int index) {
-            builder.append("  local|").append(safe(name)).append('|').append(safe(descriptor)).append('|')
-                    .append(safe(signature)).append('|').append(index).append('\n');
+            if (synthetic) {
+                // 合成方法（lambda 体 / 访问桥）的局部变量表不进比对：只有调试器看，谁也不会反射读它
+                return;
+            }
+            add("  local|" + safe(name) + "|" + safe(descriptor) + "|" + index + "\n");
         }
 
         @Override

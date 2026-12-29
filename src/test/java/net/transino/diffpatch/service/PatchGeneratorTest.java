@@ -575,6 +575,33 @@ class PatchGeneratorTest {
         }
     }
 
+    @Test
+    void shouldIgnoreClassNoiseEvenWhenSizesAreEqual() throws IOException {
+        // lambda 序号只差一位数字：字节不同、大小完全相同，也要走 class 结构比对
+        boolean originalSwitch = settingsService.isIgnoreClassCompileNoise();
+        try {
+            Path oldDir = tempDir.resolve("same-old");
+            Path newDir = tempDir.resolve("same-new");
+            Files.createDirectories(tempDir.resolve("same-out"));
+            Path oldClass = oldDir.resolve("WEB-INF/classes/com/demo/Lambda.class");
+            Path newClass = newDir.resolve("WEB-INF/classes/com/demo/Lambda.class");
+            writeRaw(oldClass, classBytesWithLambdaName("lambda$run$7"));
+            writeRaw(newClass, classBytesWithLambdaName("lambda$run$1"));
+            assertThat(Files.size(oldClass)).isEqualTo(Files.size(newClass));
+            assertThat(Files.readAllBytes(oldClass)).isNotEqualTo(Files.readAllBytes(newClass));
+
+            settingsService.updateSettings(null, null, null, true, null);
+            PatchResult result = patchGenerator.generate(requestOf(newDir, oldDir, tempDir.resolve("same-out")),
+                    tempDir.resolve("work12"), (phase, current, total, message) -> { });
+
+            assertThat(result.getModifiedCount()).isZero();
+            assertThat(result.getClassNoiseIgnoredCount()).isEqualTo(1);
+            assertThat(result.getChanges()).isEmpty();
+        } finally {
+            settingsService.updateSettings(null, null, null, originalSwitch, null);
+        }
+    }
+
     private PatchRequest requestOf(Path newDir, Path oldDir, Path outDir) {
         PatchRequest request = new PatchRequest();
         request.setNewPath(newDir.toString());
@@ -610,6 +637,33 @@ class PatchGeneratorTest {
         method.visitInsn(org.objectweb.asm.Opcodes.ARETURN);
         method.visitMaxs(1, 0);
         method.visitEnd();
+        writer.visitEnd();
+        return writer.toByteArray();
+    }
+
+    /** 造一个带合成 lambda 方法的 .class：合成方法名里的序号可以不同（长度保持不变） */
+    private byte[] classBytesWithLambdaName(String lambdaName) {
+        org.objectweb.asm.ClassWriter writer = new org.objectweb.asm.ClassWriter(
+                org.objectweb.asm.ClassWriter.COMPUTE_MAXS);
+        writer.visit(org.objectweb.asm.Opcodes.V1_8,
+                org.objectweb.asm.Opcodes.ACC_PUBLIC | org.objectweb.asm.Opcodes.ACC_SUPER,
+                "com/demo/Lambda", null, "java/lang/Object", null);
+        org.objectweb.asm.MethodVisitor lambda = writer.visitMethod(
+                org.objectweb.asm.Opcodes.ACC_PRIVATE | org.objectweb.asm.Opcodes.ACC_STATIC
+                        | org.objectweb.asm.Opcodes.ACC_SYNTHETIC,
+                lambdaName, "()V", null, null);
+        lambda.visitCode();
+        lambda.visitInsn(org.objectweb.asm.Opcodes.RETURN);
+        lambda.visitMaxs(0, 0);
+        lambda.visitEnd();
+        org.objectweb.asm.MethodVisitor run = writer.visitMethod(
+                org.objectweb.asm.Opcodes.ACC_PUBLIC | org.objectweb.asm.Opcodes.ACC_STATIC,
+                "run", "()V", null, null);
+        run.visitCode();
+        run.visitMethodInsn(org.objectweb.asm.Opcodes.INVOKESTATIC, "com/demo/Lambda", lambdaName, "()V", false);
+        run.visitInsn(org.objectweb.asm.Opcodes.RETURN);
+        run.visitMaxs(0, 0);
+        run.visitEnd();
         writer.visitEnd();
         return writer.toByteArray();
     }

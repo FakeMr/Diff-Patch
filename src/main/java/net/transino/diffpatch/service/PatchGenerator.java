@@ -540,16 +540,17 @@ public class PatchGenerator {
 
     /**
      * 比对两个文件：
-     * 1) 大小相同 → 逐字节比；
-     * 2) 大小不同 + 文本文件 + 忽略行分隔符 → 去掉 CR 再比一次；
-     * 3) 大小不同 + .class + 忽略编译噪音 → 规范化 class 结构再比一次。
+     * 1) 大小相同 → 逐字节比，一样就算没变；
+     * 2) 字节不同 + .class + 忽略编译噪音 → 规范化 class 结构再比一次（合成方法序号等噪音大小可能不变，必须比结构）；
+     * 3) 大小不同 + 文本文件 + 忽略行分隔符 → 去掉 CR 再比一次。
      */
     private CompareResult compare(Path left, Path right, String relative) throws IOException {
         long size = Files.size(left);
-        if (size == Files.size(right)) {
-            return byteDifferent(left, right) ? CompareResult.DIFFERENT : CompareResult.SAME;
+        long rightSize = Files.size(right);
+        if (size == rightSize && !byteDifferent(left, right)) {
+            return CompareResult.SAME;
         }
-        if (settingsService.isIgnoreLineEndings() && isTextFile(relative, left, right)
+        if (size != rightSize && settingsService.isIgnoreLineEndings() && isTextFile(relative, left, right)
                 && !differentIgnoringLineEndings(left, right)) {
             return CompareResult.SAME_BY_LINE_ENDINGS;
         }

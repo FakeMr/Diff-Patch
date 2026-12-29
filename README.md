@@ -246,12 +246,17 @@ java -jar target\diff-patch.jar          # 启动，浏览器打开 http://local
 | 会被忽略（不影响运行） | 会照样判定修改（影响运行） |
 | --- | --- |
 | `LineNumberTable` 行号、`SourceFile` / `SourceDebugExtension` | 任何字节码指令与操作数 |
-| `LocalVariableTable` 的 `Start` / `Length` 偏移 | 字符串等常量内容（`ldc`、字段常量值） |
+| `LocalVariableTable` 的 `Start` / `Length` 偏移、`LocalVariableTypeTable` 泛型签名 | 字符串等常量内容（`ldc`、字段常量值） |
 | `RuntimeInvisibleAnnotations`（如 `@lombok.Generated`） | `RuntimeVisibleAnnotations`（如 `@Autowired`）及其参数 |
-| 常量池条目顺序 / 编号、`StackMapTable` | `MethodParameters`、`LocalVariableTable` 的 `Name` / `Signature` / `Slot` |
+| 常量池条目顺序 / 编号、`StackMapTable` | `MethodParameters`、`LocalVariableTable` 的 `Name` / `Descriptor` / `Slot` |
 | 非标准自定义属性 | 类版本、访问标志、字段 / 方法签名、父类与接口 |
+| 字段 / 方法在 class 文件里的先后顺序 | 跳转、`switch`、异常表的标签引用关系（控制流） |
+| javac 合成方法名里的序号：`lambda$foo$12` ↔ `lambda$foo$0`、`access$000`（含方法调用、`invokedynamic` 引导参数、匿名类的 `OuterClass` 记录） | |
+| 只被局部变量表范围引用的标签；合成方法（lambda 体 / 访问桥）内部的局部变量表 | |
 
-> `LocalVariableTable` 的名字不能忽略：没有编译 `-parameters` 的类，Spring 会用局部变量表推断方法参数名（`@RequestParam` / `PathVariable` 绑定、MyBatis 参数名）。
+> `LocalVariableTable` 的名字不能忽略：没有编译 `-parameters` 的类，Spring 会用局部变量表推断方法参数名（`@RequestParam` / `PathVariable` 绑定、MyBatis 参数名）。合成方法（`lambda$…`）不会被反射读参数名，那里的局部变量表整块忽略。
+>
+> 判断不只看文件大小：`.class` 字节不同就走结构比对，**哪怕新旧大小完全一样**（lambda 序号只差一位数字时经常这样）。
 
 实际效果（用 `tools\build-demo.ps1` 生成的演示包实测）：`WEB-INF/classes/com/demo/AppConfig.class` 改了常量值，属于真差异，开关开或关都会进补丁；
 如果只是重新编译带来的行号表、`@lombok.Generated` 这类噪声，打开开关后按「未变化」处理，不占补丁名额，
