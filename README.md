@@ -85,11 +85,11 @@ java -jar target\diff-patch.jar          # 启动，浏览器打开 http://local
 - **忽略行分隔符差异**（开关，对应 `diff-patch.ignore-line-endings`，默认值取自配置）：开了以后只是换了行尾的文本文件不算修改。
 - **生成 patch-manifest.txt 清单**（开关，对应 `diff-patch.manifest-enabled`，默认值取自配置）：关掉后补丁目录里只有文件、没有清单。
 - **忽略 .class 的编译差异**（开关，对应 `diff-patch.ignore-class-compile-noise`，默认关闭）：
-  开着时，重新编译导致的调试信息、`@lombok.Generated`、常量池顺序这类**不影响运行**的区别不算修改；
-  字节码指令、字符串等常量内容、RUNTIME 注解、参数名只要有一处变了，依旧算修改。详见下方「class 编译差异」。
-- **忽略字符串拼接写法差异**（开关，对应 `diff-patch.ignore-concat-compile-noise`，默认关闭）：
-  在上一个开关打开的前提下再加一层，`append("日") + append("无数据")` 和 `append("日无数据")` 这种
-  「拼法不同、拼出来的文案一样」的 .class 也算没变（javac 折叠相邻常量的方式不同而已）。
+  开着时，同一份代码只是重新编译了一遍（行号、调试信息、`@lombok.Generated`、常量池顺序、lambda 序号这类变了、代码没改）不算修改；
+  真的改了代码（指令、字符串等常量、`@Autowired` 这类反射可见注解、参数名）依旧算修改。详见下方「class 编译差异」。
+- **忽略 .class 里字符串拼接的写法差异**（开关，对应 `diff-patch.ignore-concat-compile-noise`，默认关闭）：
+  在上一个开关打开的前提下再加一层。同一句话，旧包编译成 `「日」+「无数据」` 两段拼、新包编译成一整段 `「日无数据」`，
+  拼出来的文字一模一样，这种 .class 也算没变；文字本身变了（`日无数据` → `日有数据`）依旧算修改。
 - **视为文本的文件后缀**：弹框里只**只读展示**当前列表，值只认 `application.yml` 的 `diff-patch.text-extensions`（共 56 项），
   页面上不提供修改入口，改 yml 后重启生效；`.class / .jar` 等二进制后缀始终逐字节比。
 - 页面保存过的值优先于 `application.yml` 里的默认值，统一持久化在 `~/diff-patch/settings.json`

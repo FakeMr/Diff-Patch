@@ -545,12 +545,14 @@
     $("ignoreClassNoise").checked = !!settings.ignoreClassCompileNoise;
     $("classNoiseTip").textContent = "application.yml 默认："
       + (settings.defaultIgnoreClassCompileNoise ? "开启" : "关闭")
-      + "；开启后重新编译但字节码、常量内容、RUNTIME 注解都一致的 .class 不算修改"
-      + "（调试信息、@Generated、常量池顺序、字段方法先后顺序、lambda 合成方法序号都不影响运行）";
+      + "。开启后：同一份代码只是重新编译了一遍，代码本身没改（行号、调试信息、lambda 顺序这类变了），就不算修改、不会进补丁。"
+      + "真的改了代码（多一句逻辑、改一个字符串）照样算修改。";
     $("ignoreConcatNoise").checked = !!settings.ignoreConcatCompileNoise;
     $("concatNoiseTip").textContent = "application.yml 默认："
       + (settings.defaultIgnoreConcatCompileNoise ? "开启" : "关闭")
-      + "；开启后 append(\"日\")+append(\"无数据\") 与 append(\"日无数据\") 这类拼法不同、结果相同的 .class 不算修改（需先开启上一项）";
+      + "。开启后：同一句话，旧包编译成「日」+「无数据」两段拼，新包编译成一整段「日无数据」，"
+      + "拼出来的文字一模一样，就不算修改；文字本身变了（如「日无数据」改成「日有数据」）照样算修改。"
+      + "这一项要先把上面「忽略 .class 的编译差异」打开才生效。";
     setPickerModeRadio(settings.pickerMode || "local");
     $("pickerModeTip").textContent = "application.yml 默认：" + (settings.defaultPickerMode === "browser"
       ? "服务器对比" : "本机对比")
