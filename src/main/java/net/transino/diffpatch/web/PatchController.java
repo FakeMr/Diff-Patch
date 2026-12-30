@@ -124,7 +124,7 @@ public class PatchController {
     @GetMapping("/env")
     public ApiResponse<Map<String, Object>> env() {
         Map<String, Object> data = new LinkedHashMap<String, Object>();
-        data.put("pickerAvailable", desktopService.isPickerAvailable());
+        data.put("pickerAvailable", desktopService.isPickerEnabled());
         data.put("os", System.getProperty("os.name"));
         data.put("javaVersion", System.getProperty("java.version"));
         Path defaultOutput = Paths.get(System.getProperty("user.home", "."), "diff-patch", "patches");

@@ -154,7 +154,7 @@
   // 统一的「选来源」入口：按模式走系统对话框或浏览器上传
   function chooseSource(kind, ext, inputId, btn, title) {
     if (!isBrowserMode()) {
-      pick(kind, ext, inputId, btn, title);
+      openPathPicker(kind === "dir" ? "dir" : "file", ext, inputId, title);
       return;
     }
     if (kind !== "dir") {
@@ -169,27 +169,160 @@
     $("pickFolder").click();
   }
 
-  // ---------------- 路径选择（走服务端系统对话框）
-  function pick(type, ext, inputId, btn, title) {
-    var raw = btn.textContent;
-    btn.disabled = true;
-    btn.textContent = "选择中…";
-    var url = "api/path/pick?type=" + encodeURIComponent(type)
-      + (ext ? "&ext=" + encodeURIComponent(ext) : "")
-      + (title ? "&title=" + encodeURIComponent(title) : "");
+  // ---------------- 路径选择（页面自绘的浏览弹框，替代原来那个 Swing 系统对话框）
+  var picker = { mode: "dir", ext: "", inputId: "", current: "", parent: null };
+
+  function openPathPicker(mode, ext, inputId, title) {
+    picker.mode = mode === "file" ? "file" : "dir";
+    picker.ext = ext || "";
+    picker.inputId = inputId;
+    $("pathModalTitle").textContent = title
+      || (picker.mode === "file" ? "选择文件" : "选择文件夹");
+    $("pathOk").textContent = picker.mode === "file" ? "确定" : "选择此文件夹";
+    // 输入框里已有路径就从它开始（文件会打开所在目录并选中），否则默认桌面
+    var start = ($(inputId).value || "").trim();
+    $("pathChosen").value = start;
+    $("pathModal").className = "modal show";
+    loadPathDir(start);
+  }
+
+  function closePathPicker() {
+    $("pathModal").className = "modal";
+  }
+
+  function loadPathDir(path) {
+    var url = "api/path/browse?mode=" + encodeURIComponent(picker.mode)
+      + (picker.ext ? "&ext=" + encodeURIComponent(picker.ext) : "")
+      + "&path=" + encodeURIComponent(path || "");
+    $("pathList").innerHTML = '<div class="path-empty">正在读取目录…</div>';
     fetch(url).then(function (r) { return r.json(); }).then(function (res) {
-      if (!res.ok) { toast(res.message || "打开选择框失败", true); return; }
-      if (res.data && res.data.path) {
-        $(inputId).value = res.data.path;
-        updateNamePlaceholder();
-        if (inputId === "outputDir") { state.outputTouched = true; }
-        if (inputId === "newPath") { updateOutputDefault(); }
+      if (!res.ok || !res.data) {
+        $("pathList").innerHTML = '<div class="path-empty">' + escapeHtml(res.message || "读取目录失败") + "</div>";
+        return;
       }
+      renderPathDir(res.data);
     }).catch(function (e) {
-      toast("请求失败：" + e.message, true);
-    }).then(function () {
-      btn.disabled = false;
-      btn.textContent = raw;
+      $("pathList").innerHTML = '<div class="path-empty">读取目录失败：' + escapeHtml(e.message) + "</div>";
+    });
+  }
+
+  function samePath(a, b) {
+    if (!a || !b) { return false; }
+    return a.replace(/[\\/]+$/, "").toLowerCase() === b.replace(/[\\/]+$/, "").toLowerCase();
+  }
+
+  function renderPathSide(container, items, current) {
+    if (!items || !items.length) { container.innerHTML = ""; return; }
+    container.innerHTML = items.map(function (item) {
+      var active = samePath(item.path, current) ? " active" : "";
+      return '<button type="button" class="path-side-item' + active + '" data-path="'
+        + escapeHtml(item.path) + '" title="' + escapeHtml(item.path) + '">' + escapeHtml(item.label) + "</button>";
+    }).join("");
+  }
+
+  function renderPathDir(data) {
+    picker.current = data.path;
+    picker.parent = data.parent || null;
+    $("pathCrumb").textContent = data.path;
+    $("pathCrumb").title = data.path;
+    $("pathUp").disabled = !picker.parent;
+    renderPathSide($("pathShortcuts"), data.shortcuts, data.path);
+    renderPathSide($("pathRoots"), data.roots, data.path);
+
+    var rows = [];
+    (data.dirs || []).forEach(function (dir) {
+      rows.push('<div class="path-row" data-path="' + escapeHtml(dir.path) + '" data-dir="1">'
+        + '<span class="ico">📁</span><span class="nm">' + escapeHtml(dir.name) + "</span></div>");
+    });
+    (data.files || []).forEach(function (file) {
+      rows.push('<div class="path-row" data-path="' + escapeHtml(file.path) + '" data-dir="0">'
+        + '<span class="ico">📄</span><span class="nm">' + escapeHtml(file.name) + "</span>"
+        + '<span class="meta">' + humanSize(file.size || 0) + (file.modified ? " · " + escapeHtml(file.modified) : "") + "</span></div>");
+    });
+    if (!rows.length) {
+      rows.push('<div class="path-empty">' + (picker.mode === "file"
+        ? "这个目录里没有匹配的文件（" + (picker.ext ? "只看 " + escapeHtml(picker.ext.split(",").map(function (e) { return "." + e; }).join(" / ")) : "不限后缀") + "）"
+        : "这个目录下没有子文件夹") + "</div>");
+    }
+    if (data.truncated) {
+      rows.push('<div class="path-empty">目录条目太多，只显示前 ' + (data.dirs || []).length + (data.files || []).length + " 项，可以直接在下面输入完整路径</div>");
+    }
+    $("pathList").innerHTML = rows.join("");
+    $("pathList").scrollTop = 0;
+
+    if (picker.mode === "file") {
+      var chosen = $("pathChosen").value.trim();
+      if (data.picked) { chosen = data.picked; }
+      if (chosen && chosen.indexOf(data.path) === 0) {
+        $("pathChosen").value = chosen;
+        markPathRow(chosen);
+      }
+    } else {
+      // 选文件夹时，进到哪一层就默认选这一层（点某个子文件夹再改成那个）
+      $("pathChosen").value = data.path;
+    }
+  }
+
+  function markPathRow(path) {
+    Array.prototype.forEach.call($("pathList").querySelectorAll(".path-row"), function (row) {
+      row.classList.toggle("sel", samePath(row.getAttribute("data-path"), path));
+    });
+  }
+
+  function pickPathRow(row) {
+    if (!row) { return; }
+    var path = row.getAttribute("data-path");
+    $("pathChosen").value = path;
+    markPathRow(path);
+  }
+
+  function confirmPathPicker() {
+    var chosen = $("pathChosen").value.trim();
+    if (!chosen) {
+      toast(picker.mode === "file" ? "请选择一个文件" : "请选择一个文件夹", true);
+      return;
+    }
+    if (picker.mode === "file" && picker.ext) {
+      var exts = picker.ext.toLowerCase().split(/[,\s]+/).filter(Boolean);
+      var lower = chosen.toLowerCase();
+      var matched = exts.some(function (ext) {
+        return lower.endsWith("." + (ext.charAt(0) === "." ? ext.substring(1) : ext));
+      });
+      if (!matched) {
+        toast("只支持 " + exts.map(function (e) { return "." + (e.charAt(0) === "." ? e.substring(1) : e); }).join(" / ") + " 文件", true);
+        return;
+      }
+    }
+    var inputId = picker.inputId;
+    $(inputId).value = chosen;
+    updateNamePlaceholder();
+    if (inputId === "outputDir") { state.outputTouched = true; }
+    if (inputId === "newPath") { updateOutputDefault(); }
+    closePathPicker();
+  }
+
+  function bindPathPicker() {
+    if (!$("pathModal")) { return; }
+    $("pathModalClose").onclick = closePathPicker;
+    $("pathCancel").onclick = closePathPicker;
+    $("pathOk").onclick = confirmPathPicker;
+    $("pathUp").onclick = function () { if (picker.parent) { loadPathDir(picker.parent); } };
+    $("pathChosen").onkeydown = function (e) { if (e.key === "Enter") { confirmPathPicker(); } };
+    $("pathList").onclick = function (e) {
+      var row = e.target && e.target.closest ? e.target.closest(".path-row") : null;
+      pickPathRow(row);
+    };
+    $("pathList").ondblclick = function (e) {
+      var row = e.target && e.target.closest ? e.target.closest(".path-row") : null;
+      if (!row || row.getAttribute("data-dir") !== "1") { return; }
+      loadPathDir(row.getAttribute("data-path"));
+    };
+    [$("pathShortcuts"), $("pathRoots")].forEach(function (box) {
+      box.onclick = function (e) {
+        var item = e.target && e.target.closest ? e.target.closest(".path-side-item") : null;
+        if (!item) { return; }
+        loadPathDir(item.getAttribute("data-path"));
+      };
     });
   }
 
@@ -1257,7 +1390,8 @@
     $("btnNewWar").onclick = function () { chooseSource("file", "war,zip,jar", "newPath", this, "选择新版本文件（war / zip / jar）"); };
     $("btnOldDir").onclick = function () { chooseSource("dir", "", "oldPath", this, "选择旧版本文件夹"); };
     $("btnOldWar").onclick = function () { chooseSource("file", "war,zip,jar", "oldPath", this, "选择旧版本文件（war / zip / jar）"); };
-    $("btnOutDir").onclick = function () { pick("dir", "", "outputDir", this, "选择补丁输出目录"); };
+    $("btnOutDir").onclick = function () { openPathPicker("dir", "", "outputDir", "选择补丁输出目录"); };
+    bindPathPicker();
     bindDropZone($("newPathLine"), "newPath");
     bindDropZone($("oldPathLine"), "oldPath");
     bindWindowDropGuard();
@@ -1373,7 +1507,7 @@
         ["btnNewDir", "btnNewWar", "btnOldDir", "btnOldWar", "btnOutDir"].forEach(function (id) {
           $(id).disabled = true;
         });
-        toast("当前环境无法弹出系统选择框，请在设置里把对比模式切成「服务器对比」，或直接填写路径", true);
+        toast("当前环境不允许浏览本机目录（diff-patch.picker-enabled=false），请直接填写路径，或在设置里切成「服务器对比」", true);
       }
       applyPickerMode();
     }).catch(function () { /* 忽略 */ });

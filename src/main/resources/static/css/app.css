@@ -369,6 +369,57 @@
     font-family: var(--font); background: #eef3ff; padding: 1px 6px; border-radius: 5px; color: #33518f;
   }
   #settingsModal .modal-card { max-width: 680px; max-height: 88vh; overflow: auto; }
+
+  /* 本机路径选择弹框 */
+  .path-card { max-width: 860px; padding-bottom: 16px; }
+  .path-body { display: flex; gap: 14px; height: 420px; }
+  .path-side { width: 182px; flex: none; overflow: auto; display: flex; flex-direction: column; gap: 4px; }
+  .path-side-title {
+    font-size: 12px; font-weight: 600; color: var(--muted); margin: 6px 0 4px;
+  }
+  .path-side-list { display: flex; flex-direction: column; gap: 4px; }
+  .path-side-item {
+    height: 32px; padding: 0 10px; border-radius: 9px; border: 1px solid transparent;
+    background: #f7f9fe; color: var(--text); font-size: 12.5px; font-family: var(--font);
+    text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+  }
+  .path-side-item:hover { border-color: #cfdcf7; background: #eef3ff; }
+  .path-side-item.active { border-color: var(--blue); background: #eaf1ff; color: var(--blue-dark); font-weight: 600; }
+  .path-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+  .path-toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+  .path-tip { flex: none; font-size: 11.5px; color: var(--muted); }
+  .path-up {
+    flex: none; width: 34px; height: 34px; border-radius: 9px; border: 1px solid var(--line);
+    background: #fff; color: #33518f; font-size: 15px; line-height: 1; cursor: pointer;
+  }
+  .path-up:disabled { color: #c3cbdb; cursor: not-allowed; }
+  .path-crumb {
+    flex: 1 1 auto; min-width: 0; height: 34px; padding: 0 11px; border-radius: 9px;
+    border: 1px solid var(--line); background: #fbfcff; color: #3b4a6b;
+    font-size: 12.5px; line-height: 32px; white-space: nowrap; overflow: hidden;
+    text-overflow: ellipsis; direction: rtl; text-align: left;
+  }
+  .path-list { flex: 1 1 auto; overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+  .path-row {
+    display: flex; align-items: center; gap: 9px; padding: 9px 12px;
+    border-bottom: 1px solid #f3f5fa; cursor: pointer; user-select: none;
+  }
+  .path-row:last-child { border-bottom: 0; }
+  .path-row:hover { background: #f5f8ff; }
+  .path-row.sel { background: #eaf1ff; }
+  .path-row .ico { flex: none; width: 18px; text-align: center; font-size: 13px; }
+  .path-row .nm {
+    flex: 1 1 auto; min-width: 0; font-size: 13px; color: var(--text);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .path-row .meta { flex: none; font-size: 11.5px; color: var(--muted); }
+  .path-empty { padding: 28px 14px; text-align: center; font-size: 12.5px; color: var(--muted); }
+  .path-foot { display: flex; gap: 10px; align-items: center; margin-top: 14px; }
+  .path-foot input[type="text"] {
+    flex: 1 1 320px; min-width: 0; height: 40px; font-size: 12.5px;
+  }
+  .path-foot-actions { flex: none; display: flex; gap: 8px; }
+  .path-ok { width: 118px; height: 40px; font-size: 13px; }
   .modal-note {
     margin: 16px 0 0; padding: 10px 12px; border-radius: 10px;
     background: #fdf7e8; border: 1px solid #f3e3bd; color: #8a6410;
@@ -495,6 +546,16 @@
   body.dark .drop-status { background: #1b2942; color: #9dbcff; }
   body.dark .drop-overlay { background: rgba(3, 6, 12, .6); }
   body.dark .drop-box { background: #121a27; box-shadow: 0 12px 32px rgba(0, 0, 0, .5); }
+  body.dark .path-side-item { background: #131b29; }
+  body.dark .path-side-item:hover { border-color: #3d4b68; background: #17253c; }
+  body.dark .path-side-item.active { border-color: var(--blue); background: #17253c; color: #9dbcff; }
+  body.dark .path-up { background: #121a27; border-color: #24314a; color: #9dbcff; }
+  body.dark .path-up:disabled { color: #46536b; }
+  body.dark .path-crumb { background: #0f1622; border-color: #24314a; color: #c7d3e8; }
+  body.dark .path-list { background: #0f1622; border-color: #24314a; }
+  body.dark .path-row { border-bottom-color: #1c2637; }
+  body.dark .path-row:hover { background: #17253c; }
+  body.dark .path-row.sel { background: #1b2942; }
   body.dark .toast { background: #e7ecf7; color: #0e131f; }
   body.dark .toast.err { background: #b91c1c; color: #fff; }
 

@@ -178,7 +178,7 @@
         <input type="radio" name="pickerMode" value="local">
         <span class="radio-text">
           <span class="radio-title">本机对比</span>
-          <span class="radio-desc">在本机弹系统对话框直接选文件夹或压缩包，不上传文件；工具跑在自己电脑上时最快（默认）</span>
+          <span class="radio-desc">在页面弹框里浏览本机目录（默认从桌面开始），选到的是真实路径，不上传文件；工具跑在自己电脑上时最快（默认）</span>
         </span>
       </label>
       <label class="radio-item">
@@ -247,6 +247,39 @@
 </div>
 
 <div class="toast" id="toast"></div>
+
+<!-- 本机路径选择：页面自绘的浏览弹框（替代原来那个很丑的 Swing 选择框），默认打开桌面 -->
+<div class="modal" id="pathModal">
+  <div class="modal-card path-card">
+    <div class="modal-head">
+      <h3 id="pathModalTitle">选择文件</h3>
+      <button class="modal-close" id="pathModalClose" title="关闭">×</button>
+    </div>
+    <div class="path-body">
+      <div class="path-side">
+        <div class="path-side-title">快捷位置</div>
+        <div class="path-side-list" id="pathShortcuts"></div>
+        <div class="path-side-title">磁盘</div>
+        <div class="path-side-list" id="pathRoots"></div>
+      </div>
+      <div class="path-main">
+        <div class="path-toolbar">
+          <button class="path-up" id="pathUp" title="上一级">↑</button>
+          <span class="path-crumb" id="pathCrumb"></span>
+          <span class="path-tip">双击文件夹进入</span>
+        </div>
+        <div class="path-list" id="pathList"></div>
+      </div>
+    </div>
+    <div class="path-foot">
+      <input type="text" id="pathChosen" placeholder="选中的路径，也可以直接输入 / 粘贴完整路径">
+      <div class="path-foot-actions">
+        <button class="ghost-blue" id="pathCancel">取消</button>
+        <button class="primary path-ok" id="pathOk">确定</button>
+      </div>
+    </div>
+  </div>
+</div>
 
 <div class="diff-pop" id="diffPop">
   <button class="diff-pop-close" id="diffPopClose" title="关闭">×</button>

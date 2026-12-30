@@ -46,7 +46,9 @@ java -jar target\diff-patch.jar          # 启动，浏览器打开 http://local
 ## 使用流程
 
 1. **新版本**：点「选择文件夹」选已部署目录 / 解压后的工程，或点「选择文件」直接选 `*.war` / `*.zip` / `*.jar`；
-   也可以直接把路径粘贴到输入框，或者**从资源管理器把文件夹 / war / zip / jar 直接拖到地址框里松手**：
+   弹出的目录浏览框**默认打开桌面**，左边是快捷位置（桌面 / 下载 / 文档 / 用户目录 / 工具所在目录）和磁盘根，
+   双击文件夹进入、点「↑」回上一级，选文件时只列 `war / zip / jar`，也可以直接在底部输入或粘贴完整路径。
+   不想点按钮时，也可以**从资源管理器把文件夹 / war / zip / jar 直接拖到地址框里松手**：
    拖的过程中地址框会虚线高亮、页面中间出现「松手即可填入来源路径」的提示层；松手后浏览器能给完整路径就直接填，
    拿不到完整路径时会把拖进来的内容存到本机 `uploads`（只是本机复制，不联网），再把那个路径填进去。
 2. **旧版本**：同上。
@@ -173,8 +175,8 @@ java -jar target\diff-patch.jar          # 启动，浏览器打开 http://local
 
 | 模式 | 值 | 怎么选来源 | 适用场景 |
 | --- | --- | --- | --- |
-| 本机对比（默认） | `local` | 点「选择文件夹 / 选择文件」→ 本机弹系统对话框 → 直接拿到真实路径，**文件不上传** | 工具跑在自己电脑上，最省事最快 |
-| 服务器对比 | `browser` | 点「上传文件夹 / 上传文件」→ 浏览器选目录或压缩包 → 上传到服务器再比对 | 部署在远端服务器 / 无桌面环境，系统对话框弹不出来时 |
+| 本机对比（默认） | `local` | 点「选择文件夹 / 选择文件」→ 页面里弹出目录浏览框（默认打开桌面）→ 直接拿到真实路径，**文件不上传** | 工具跑在自己电脑上，最省事最快 |
+| 服务器对比 | `browser` | 点「上传文件夹 / 上传文件」→ 浏览器选目录或压缩包 → 上传到服务器再比对 | 部署在远端服务器 / 无桌面环境时 |
 
 页面顶部「1. 选择要比对的两个版本」下面会直接写出**当前对比模式**并附一句说明，例如
 `当前对比模式：本机对比 —— 直接选本机真实路径，不上传文件（工具跑在自己电脑上时最快）；可在设置里切换`，
@@ -193,10 +195,9 @@ java -jar target\diff-patch.jar          # 启动，浏览器打开 http://local
 - 上传时按钮上会显示百分比进度；单个压缩包一次只能传一个。
 - 「补丁输出目录」按钮会被禁用（浏览器给不了服务器目录）：留空则由服务端把补丁生成在新版本来源所在目录
   （也就是服务器上的 uploads 里），也可以手填一个服务器上的绝对路径。
-- 上传体积上限来自 `spring.servlet.multipart`（默认单文件 4096MB、单请求 8192MB），
-  上传体积上限来自 `spring.servlet.multipart`（默认单文件 4096MB、单请求 8192MB），体积越大耗时越长，按钮上的进度条会实时显示百分比。
+- 上传体积上限来自 `spring.servlet.multipart`（默认单文件 4096MB、单请求 8192MB），体积越大耗时越长，按钮上的进度条会实时显示百分比。
 
-> `diff-patch.picker-enabled: false`（系统对话框不可用时）启动后会提示改用手填路径或切到服务器对比。
+> `diff-patch.picker-enabled: false`（不想让页面浏览本机目录时）打开选择框会提示直接手填路径，或切到服务器对比。
 
 服务器对比模式下的界面（来源按钮变成「上传文件夹 / 上传文件」，其余流程一致）：
 
@@ -392,7 +393,7 @@ java -jar target\diff-patch.jar          # 启动，浏览器打开 http://local
 
 ```yaml
 diff-patch:
-  picker-enabled: true      # 是否在服务端弹系统选择框；部署到无界面服务器时设为 false
+  picker-enabled: true      # 是否允许在页面里浏览本机目录；关闭后只能手填路径
   picker-mode: local        # 对比模式默认值：local（本机对比，默认）/ browser（服务器对比）
   upload-dir: ""            # 服务器对比的上传落盘目录，留空 = jar 包所在目录下的 uploads
   manifest-enabled: true    # 是否生成 patch-manifest.txt
@@ -430,8 +431,8 @@ diff-patch:
 | --- | --- | --- |
 | GET | `/` | 工具页面 |
 | GET | `/api/ping` | 健康检查 |
-| GET | `/api/patch/env` | 运行环境（是否支持系统选择框、默认输出目录） |
-| GET | `/api/path/pick?type=dir\|file&ext=war` | 服务端弹出系统选择框，返回绝对路径（用户取消返回 `cancelled=true`） |
+| GET | `/api/patch/env` | 运行环境（是否允许浏览本机目录、默认输出目录） |
+| GET | `/api/path/browse?path=&mode=dir\|file&ext=war` | 页面里的目录浏览（给自绘选择弹框用）：`path` 为空默认桌面，给了文件则打开其所在目录并回填 `picked`；返回当前路径、上级、快捷位置、磁盘根、子目录和匹配后缀的文件 |
 | POST | `/api/patch/generate` | 提交任务，body: `{newPath, oldPath, outputDir, patchName, writePatch, excludedPaths, includedPaths}`，返回 `taskId`。`writePatch=false` 表示只做文件差异（不落盘，`outputDir` / `patchName` 可不传）；`excludedPaths` 是页面上手动排除的路径（目录以 `/` 结尾表示整目录），`includedPaths` 是「整目录排除后又单独放回」或「被后缀排除的配置文件这次要带上」的文件 |
 | GET | `/api/patch/tasks/{id}` | 任务进度 / 结果（`state`=PENDING/RUNNING/SUCCESS/FAILED、`phase`、`result`；`result` 里有 `preview`（只比对没落盘）/ `addedCount` / `modifiedCount` / `upgradedCount` / `jarUpgradeCount` / `jarDowngradeCount` / `excludedCount` / `manualExcludedCount` / `patchFileCount`（= 新增 + 修改，已扣手动排除）/ `limitExceeded` / `deletedCount` / `unchangedCount` 与 `changes`，每条 `change` 的 `type` 为 `ADDED` / `MODIFIED` / `UPGRADED` / `DELETED` / `EXCLUDED`，并带 `size` / `oldSize` / `newSize` / `hash` / `oldHash` / `newHash` / `oldPath`；版本变化的还有 `oldVersion` / `newVersion` / `versionDirection`=`upgrade`\|`downgrade`\|`change`，已排除的还有 `excludedFrom`=`ADDED`\|`MODIFIED`\|`DELETED` 与 `excludeReason`=`config`\|`manual`） |
 | GET | `/api/patch/tasks/{id}/download` | 下载补丁 zip |
@@ -445,7 +446,7 @@ diff-patch:
 
 ```
 src/main/java/net/transino/diffpatch
-├── DiffPatchApplication.java          启动类（关闭 headless，以便弹系统对话框）
+├── DiffPatchApplication.java          启动类
 ├── DevLauncher.java                   IDEA 开发用启动类：启动后自动打开浏览器（jar 仍以 DiffPatchApplication 为 Main-Class）
 ├── config/DiffPatchProperties.java    可配置项
 ├── config/StartupReporter.java        启动横幅：打印访问地址 + 作者联系方式
@@ -455,7 +456,7 @@ src/main/java/net/transino/diffpatch
 │   ├── PatchGenerator.java            核心：扫描 → 比对 → jar 版本变化配对 → 排除配置文件后缀 → 手动排除 → 算新旧哈希 → （writePatch 时）写入补丁目录 → 打 zip + 清单
 │   ├── PatchTaskService.java          异步任务、进度、临时目录清理
 │   ├── PatchLimitExceededException.java 超过最大补丁文件数量（携带差异统计）
-│   ├── DesktopService.java            系统文件夹 / 文件选择框、打开资源管理器
+│   ├── DesktopService.java            默认起始目录（桌面 / 下载 / 文档）、打开资源管理器
 │   ├── UploadStorageService.java      browser 模式：上传落盘、还原目录结构、启动清理 24h 前的临时目录
 │   ├── ClassFileNoiseComparator.java  .class 编译噪音比对（ASM 规范化）
 │   ├── SourceFileReader.java         按需读单个文件：文件夹直接读、war / zip / jar 用 ZipFile 随机取条目
@@ -465,7 +466,7 @@ src/main/java/net/transino/diffpatch
 │       ├── SourceExtractor.java       扩展点：新增格式实现该接口即可
 │       ├── FolderSourceExtractor.java 文件夹来源
 │       └── ZipArchiveSourceExtractor.java  war / zip / jar 来源
-└── web/ 页面接口（PatchController、PathPickerController、SettingsController、SourceUploadController、TextDiffController、ApiResponse）
+└── web/ 页面接口（PatchController、PathBrowseController、SettingsController、SourceUploadController、TextDiffController、ApiResponse）
 
 src/main/resources
 ├── application.yml                    全部默认值与人话配置
