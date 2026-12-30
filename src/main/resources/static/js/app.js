@@ -22,7 +22,7 @@
     // 生成补丁后又在树上改了排除项 → 手里那份补丁就过期了，下载按钮先灰掉
     productStale: false,
     // 目录的展开 / 收起状态（按目录相对路径记），刷新列表时照原样还原，别让用户折好的目录又弹开
-    collapsed: {} };
+    collapsed: {}, progressTimer: null };
   var $ = function (id) { return document.getElementById(id); };
 
   function toast(message, isError) {
@@ -555,7 +555,7 @@
     $("detailLine").className = "detail-line";
     state.limitSummary = null;
     $("resultCard").className = "card result-card";
-    $("progressCard").className = "card progress-card show";
+    showProgress();
     state.busy = true;
     $("btnGenerate").disabled = true;
     if ($("btnMakePatch")) { $("btnMakePatch").disabled = true; }
@@ -573,7 +573,7 @@
       state.busy = false;
       $("btnGenerate").disabled = false;
       if ($("btnMakePatch")) { $("btnMakePatch").disabled = false; }
-      $("progressCard").className = "card progress-card";
+      hideProgress();
       showError((preview ? "文件差异失败：" : "生成失败：") + e.message);
       toast(e.message, true);
     });
@@ -609,6 +609,25 @@
     }, false);
   }
 
+  // 进度层：悬浮在页面中央 + 遮罩挡住操作，任务结束（成功 / 失败 / 异常）后收起
+  function showProgress() {
+    $("progressOverlay").className = "progress-overlay show";
+    $("progressCard").className = "progress-card";
+  }
+
+  function hideProgress() {
+    clearTimeout(state.progressTimer);
+    $("progressOverlay").className = "progress-overlay";
+  }
+
+  function finishProgress(delay) {
+    if (!state.busy) {
+      $("progressCard").className = "progress-card done";
+      clearTimeout(state.progressTimer);
+      state.progressTimer = setTimeout(hideProgress, delay === undefined ? 720 : delay);
+    }
+  }
+
   function setProgress(phase, current, total, message) {
     $("pPhase").textContent = PHASE_LABEL[phase] || phase;
     var pct = 0;
@@ -630,7 +649,7 @@
     $("boxZip").className = hasProduct ? "pathbox" : "pathbox hidden";
     $("btnDownload").href = hasProduct && !stale
       ? "api/patch/tasks/" + state.taskId + "/download" : "#";
-    $("btnDownload").textContent = stale ? "重新生成后可下载" : "下载补丁文件";
+    $("btnDownloadLabel").textContent = stale ? "重新生成后可下载" : "下载补丁文件";
   }
 
   function poll(preview) {
@@ -649,12 +668,13 @@
             renderResult(task.result);
             $("btnGenerate").disabled = false;
             toast(preview ? "文件差异比对完成（还没生成补丁）" : "补丁生成完成");
+            finishProgress();
           } else if (task.state === "FAILED") {
             stopPolling();
             state.busy = false;
             $("btnGenerate").disabled = false;
             if ($("btnMakePatch")) { $("btnMakePatch").disabled = false; }
-            $("progressCard").className = "card progress-card";
+            hideProgress();
             showError(task.error || task.message || "失败");
             if (task.summary) {
               state.limitSummary = task.summary;
@@ -670,6 +690,7 @@
           state.busy = false;
           $("btnGenerate").disabled = false;
           if ($("btnMakePatch")) { $("btnMakePatch").disabled = false; }
+          hideProgress();
           showError("查询任务失败：" + e.message);
         });
     }, 600);

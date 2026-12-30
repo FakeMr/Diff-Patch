@@ -82,13 +82,17 @@
     </div>
   </div>
 
-  <div class="card progress-card" id="progressCard">
-    <div class="p-head">
-      <span class="p-phase" id="pPhase">准备中…</span>
-      <span class="p-pct" id="pPct">0%</span>
+  <!-- 进度：悬浮在页面中间，带遮罩层挡住操作，任务结束自动收起 -->
+  <div class="progress-overlay" id="progressOverlay">
+    <div class="progress-card" id="progressCard">
+      <div class="p-head">
+        <span class="p-spinner" id="pSpinner"></span>
+        <span class="p-phase" id="pPhase">准备中…</span>
+        <span class="p-pct" id="pPct">0%</span>
+      </div>
+      <div class="bar" id="pBar"><i></i></div>
+      <p class="p-msg" id="pMsg">正在初始化</p>
     </div>
-    <div class="bar" id="pBar"><i></i></div>
-    <p class="p-msg" id="pMsg">正在初始化</p>
   </div>
 
   <div class="card result-card" id="resultCard">
@@ -127,7 +131,7 @@
     <button class="primary" id="btnMakePatch">生成补丁</button>
 
     <div class="actions" id="resultActions">
-      <a class="btn btn-download" id="btnDownload" href="#">下载补丁文件</a>
+      <a class="btn btn-download" id="btnDownload" href="#"><svg class="ico-dl" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.2v10.4"/><path d="M7.9 9.7 12 13.8l4.1-4.1"/><path d="M4.6 16.4v1.9a2.4 2.4 0 0 0 2.4 2.4h10a2.4 2.4 0 0 0 2.4-2.4v-1.9"/></svg><span id="btnDownloadLabel">下载补丁文件</span></a>
       <button id="btnOpenDir">打开补丁目录</button>
       <button id="btnOpenOut">打开输出目录</button>
       <span class="stale-tip" id="staleTip">排除结果已改，点上面的「重新生成补丁」后再下载</span>

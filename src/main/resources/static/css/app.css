@@ -132,12 +132,27 @@
   .opts input { flex: 0 1 260px; }
 
   /* 进度 */
-  .progress-card { display: none; }
-  .progress-card.show { display: block; }
-  .p-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 10px; gap: 12px; }
-  .p-phase { font-weight: 600; font-size: 14px; }
-  .p-pct { color: var(--blue); font-weight: 700; font-variant-numeric: tabular-nums; }
-  .bar { height: 10px; background: #eaeef7; border-radius: 99px; overflow: hidden; }
+  .progress-overlay {
+    position: fixed; inset: 0; z-index: 62; display: none;
+    align-items: center; justify-content: center;
+    background: rgba(17, 28, 51, .42); backdrop-filter: blur(1.5px); padding: 24px;
+  }
+  .progress-overlay.show { display: flex; }
+  .progress-card {
+    width: 100%; max-width: 400px; background: #fff; border-radius: 16px;
+    padding: 22px 24px 20px; box-shadow: 0 24px 60px rgba(15, 30, 60, .3);
+  }
+  .p-head { display: flex; justify-content: flex-start; align-items: center; gap: 9px; margin-bottom: 14px; }
+  .p-spinner {
+    flex: none; width: 15px; height: 15px; border-radius: 50%;
+    border: 2px solid #dbe5fa; border-top-color: var(--blue);
+    animation: p-spin .8s linear infinite;
+  }
+  .progress-card.done .p-spinner { border-color: var(--green); border-top-color: var(--green); animation: none; }
+  @keyframes p-spin { to { transform: rotate(360deg); } }
+  .p-phase { flex: 1 1 auto; font-weight: 600; font-size: 14px; }
+  .p-pct { flex: none; color: var(--blue); font-weight: 700; font-variant-numeric: tabular-nums; }
+  .bar { height: 8px; background: #eaeef7; border-radius: 99px; overflow: hidden; }
   .bar > i {
     display: block; height: 100%; width: 0;
     background: linear-gradient(90deg, var(--blue), #6aa2ff);
@@ -182,8 +197,10 @@
     background: linear-gradient(135deg, var(--blue), #5d94ff);
     box-shadow: 0 8px 20px rgba(47, 111, 237, .26);
   }
-  .actions a.btn-download::before {
-    content: "⤓"; margin-right: 8px; font-size: 16px; line-height: 1;
+  .actions a.btn-download svg.ico-dl {
+    width: 18px; height: 18px; margin-right: 9px; flex: none;
+    fill: none; stroke: currentColor; stroke-width: 2;
+    stroke-linecap: round; stroke-linejoin: round;
   }
   .actions a.btn-download:hover { background: linear-gradient(135deg, var(--blue-dark), #4b84f5); }
   /* 排除改动之后，手里这份补丁已经不是最新的：把下载压成灰的，并说明要重新生成 */
@@ -488,6 +505,10 @@
   }
   body.dark .save-btn:hover:not(:disabled) { background: linear-gradient(135deg, #2f65db, #4b84f5); }
   body.dark .bar { background: #202a3d; }
+  body.dark .progress-card { background: var(--card); box-shadow: 0 24px 60px rgba(0, 0, 0, .55); }
+  body.dark .progress-overlay { background: rgba(3, 6, 12, .62); }
+  body.dark .p-spinner { border-color: #24314a; border-top-color: #9dbcff; }
+  body.dark .progress-card.done .p-spinner { border-color: #1f6b45; border-top-color: #4ecf92; }
   body.dark .stat { background: #131b29; }
   body.dark .pathbox { border-color: #33477a; background: #152138; }
   body.dark .pathbox .v { color: #a8c3ff; }
