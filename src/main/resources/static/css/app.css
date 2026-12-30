@@ -254,6 +254,11 @@
     font-size: 12px; color: var(--muted); line-height: 1.75; text-align: center;
   }
   .note code { background: #f1f4fa; padding: 1px 5px; border-radius: 4px; font-size: 12px; }
+  .footer-note a {
+    color: var(--blue); text-decoration: none; word-break: break-all;
+    border-bottom: 1px solid rgba(47, 111, 237, .35);
+  }
+  .footer-note a:hover { color: var(--blue-dark); border-bottom-color: var(--blue-dark); }
 
   .toast {
     position: fixed; left: 50%; top: 24px; transform: translate(-50%, -20px);

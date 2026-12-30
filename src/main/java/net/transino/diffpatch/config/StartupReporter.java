@@ -34,7 +34,7 @@ public class StartupReporter {
                 .append(LINE).append(nl)
                 .append(" Diff Patch 启动完成").append(nl)
                 .append(" 访问地址：").append(url).append(nl)
-                .append(" Diff Patch 由郏高阳开发，源码开放，免费用于非商业用途；商业使用需获得作者授权（详见 LICENSE）。生成的补丁包请先在测试环境验证，作者不承担任何责任。严禁将本工具用于任何违法行为。").append(nl)
+                .append(" Diff Patch 源码放在 GitHub 上：https://github.com/FakeMr/Diff-Patch 。生成的补丁包请先在测试环境验证后再用，作者不承担任何责任。严禁将本工具用于任何违法行为。").append(nl)
                 .append(LINE);
         log.info(banner.toString());
     }
