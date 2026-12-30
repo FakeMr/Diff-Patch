@@ -528,19 +528,43 @@
     afterExclusionChanged();
   }
 
+  /** 路径是否在某个「目录前缀」下面（prefix 以 / 结尾） */
+  function isUnderPrefix(path, prefix) {
+    return path !== prefix && path.indexOf(prefix) === 0;
+  }
+
+  /** 整个目录排除：目录下所有文件都排掉，包括之前单独恢复过的 */
   function excludeDir(dirPath) {
     var prefix = normalizePathText(dirPath) + "/";
-    if (state.excluded.indexOf(prefix) < 0) { state.excluded.push(prefix); }
-    // 目录被排除后，之前单独恢复的文件重新归入排除范围
-    state.reIncluded = state.reIncluded.filter(function (item) { return item.indexOf(prefix) !== 0; });
+    // 先清掉目录内部那些零散的排除 / 放回记录，统一由这一条前缀管，避免状态互相打架
+    state.excluded = state.excluded.filter(function (item) {
+      return item !== prefix && !isUnderPrefix(item, prefix);
+    });
+    state.excluded.push(prefix);
+    state.reIncluded = state.reIncluded.filter(function (item) {
+      return !isUnderPrefix(item, prefix);
+    });
     afterExclusionChanged();
   }
 
+  /** 整个目录恢复：目录下所有文件都加回来，包括之前单独排除的、以及被后缀排除的配置文件 */
   function restoreDir(dirPath) {
     var prefix = normalizePathText(dirPath) + "/";
-    var idx = state.excluded.indexOf(prefix);
-    if (idx >= 0) { state.excluded.splice(idx, 1); }
-    state.reIncluded = state.reIncluded.filter(function (item) { return item.indexOf(prefix) !== 0; });
+    // 前缀自己（"js/"）也要去掉，isUnderPrefix 只判「下面」的条目
+    state.excluded = state.excluded.filter(function (item) {
+      return item !== prefix && !isUnderPrefix(item, prefix);
+    });
+    state.reIncluded = state.reIncluded.filter(function (item) {
+      return !isUnderPrefix(item, prefix);
+    });
+    // 后缀排除是服务端规则，想在这次带上只能靠「放回名单」一个个捞：把目录内命中的都捞出来
+    var changes = (state.result && state.result.changes) || [];
+    changes.forEach(function (change) {
+      if (change.type !== "EXCLUDED") { return; }
+      var path = normalizePathText(change.path || "");
+      if (!isUnderPrefix(path, prefix)) { return; }
+      if (state.reIncluded.indexOf(path) < 0) { state.reIncluded.push(path); }
+    });
     afterExclusionChanged();
   }
 
