@@ -10,19 +10,18 @@
 
 ## 许可协议 / License
 
-本项目采用 **[PolyForm Noncommercial License 1.0.0](https://polyformproject.org/licenses/noncommercial/1.0.0/)**，全文见仓库根目录 [LICENSE](LICENSE)。
-它是 **source-available（源码开放）** 许可，不是 OSI 定义的开源许可——OSI 开源许可一律允许商业使用，而本许可明确禁止商用。
+本项目采用 **[MIT License](https://opensource.org/licenses/MIT)**，全文见仓库根目录 [LICENSE](LICENSE)。
+这是 OSI 认可的开源许可，**允许商业使用**，只需在分发时保留版权声明与许可声明。
 
-- **免费、无需申请**：个人学习、研究、实验、业余项目、私人娱乐；慈善机构、教育机构、公立科研机构、公共安全与卫生机构、环保组织、政府机构使用；
-  非商业目的的修改与非商业再分发（再分发须附带本许可全文，衍生作品沿用同一许可）。
-- **需获得作者授权**：企业内部生产经营使用、对外提供 SaaS 或托管服务、集成进商业产品或收费交付项目、以本项目为基础提供收费服务或增值服务。
-- **商业授权**：请通过 GitHub Issues 或仓库主页上的联系方式联系作者。
+- **可以自由做**：商用（公司内部生产使用、集成进商业产品、收费交付项目、对外提供托管或 SaaS 服务）、修改、再分发、私有化改造，均无需申请、无需付费、无需作者授权。
+- **唯一要求**：再分发（含修改后的版本、打包进产品的二进制）时保留原始版权声明和 MIT 许可声明。
+- **免责**：软件按「现状」提供，不附带任何担保；生成的补丁包请先在测试环境验证后再发布，作者不承担由此产生的任何责任。
 
-This project is licensed under the **PolyForm Noncommercial License 1.0.0** — a source-available license, *not* an OSI-approved open source license.
-Personal, educational, research and other noncommercial use is free of charge. Any commercial use — including internal production use within a company,
-offering the software as a hosted or SaaS service, or embedding it in a commercial product or a paid deliverable — requires a separate commercial license
-from the author. Redistribution must include a copy of this license, and modified versions must remain under the same terms. The software is provided
-**"as is", without warranty of any kind**; verify generated patches in a test environment before release.
+This project is licensed under the **[MIT License](https://opensource.org/licenses/MIT)** — an OSI-approved open source license that **permits commercial use**.
+You may use, copy, modify, merge, publish, distribute, sublicense and sell copies of the software, including in commercial products and paid deliverables,
+without asking for permission or paying a fee. The only requirement is that the copyright notice and this permission notice are retained in all copies
+or substantial portions of the software. The software is provided **"as is", without warranty of any kind**; verify generated patches in a test
+environment before release.
 
 ## 环境与打包
 

@@ -18,12 +18,12 @@
     <name>diff-patch</name>
     <description>diff-patch service</description>
 
-    <!-- PolyForm Noncommercial 1.0.0：允许非商业使用，商业使用需作者单独授权（见 LICENSE） -->
+    <!-- MIT 许可：可自由使用、修改、分发，允许商业使用（见 LICENSE） -->
     <licenses>
         <license>
-            <name>PolyForm Noncommercial License 1.0.0</name>
-            <url>https://polyformproject.org/licenses/noncommercial/1.0.0/</url>
-            <distribution>manual</distribution>
+            <name>MIT License</name>
+            <url>https://opensource.org/licenses/MIT</url>
+            <distribution>repo</distribution>
         </license>
     </licenses>
 
