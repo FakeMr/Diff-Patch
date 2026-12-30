@@ -211,6 +211,29 @@
   .actions.stale .stale-tip { display: inline; }
   .actions .stale-tip { padding: 4px 10px; border-radius: 8px; background: #fdf7e8; border: 1px solid #f3e3bd; }
 
+  /* 已忽略的文件（class 只差编译信息 / 只差行分隔符）：默认收起成一行，点开看逐条清单 */
+  .ignored-box {
+    display: none; margin: 0 0 14px; padding: 10px 12px;
+    border: 1px solid #e6e9f2; border-radius: 10px; background: #fafbfe;
+  }
+  .ignored-box.show { display: block; }
+  .ignored-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .ignored-title { font-size: 13px; font-weight: 600; color: #4a5568; }
+  .ignored-tip { flex: 1; min-width: 200px; font-size: 12px; color: var(--muted); line-height: 1.5; }
+  .ignored-list { display: none; margin-top: 10px; }
+  .ignored-box.expanded .ignored-list { display: block; }
+  .ignored-item {
+    display: flex; align-items: baseline; gap: 8px; padding: 4px 0;
+    border-top: 1px solid #eef1f8; font-size: 12.5px;
+  }
+  .ignored-item:first-child { border-top: 0; }
+  .ignored-item .reason {
+    flex: none; padding: 1px 7px; border-radius: 6px; font-size: 11.5px;
+    background: #eef2f9; color: #5a6b85;
+  }
+  .ignored-item .path { word-break: break-all; color: #23408b; }
+  .ignored-item .size { flex: none; color: var(--muted); font-size: 12px; white-space: nowrap; }
+
   .tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--line); margin-bottom: 0; }
   .tab {
     border: 0; background: none; height: 38px; padding: 0 12px; font-size: 13.5px;
@@ -524,6 +547,11 @@
   body.dark .tab:hover { background: #1b2437; }
   body.dark .mini { background: #1b2334; color: var(--muted); }
   body.dark .mini:hover { background: #232d42; color: #9dbcff; border-color: #3d4b68; }
+  body.dark .ignored-box { background: #131b29; border-color: #2b3a55; }
+  body.dark .ignored-title { color: #b9c6dd; }
+  body.dark .ignored-item { border-top-color: #202a3d; }
+  body.dark .ignored-item .path { color: #a8c3ff; }
+  body.dark .ignored-item .reason { background: #232d42; color: #9aa8bd; }
   body.dark .tree-head, body.dark thead th { background: #18202f; }
   body.dark .tree-dir { background: #131b29; color: #a8c3ff; border-bottom-color: #202a3d; }
   body.dark .tree-dir:hover { background: #1b2739; }

@@ -109,6 +109,16 @@
       <div class="stat bytes"><div class="k">补丁包大小</div><div class="v" id="sSize">-</div></div>
     </div>
 
+    <!-- 字节不同但运行时等价、因此没进差异树也没进补丁的文件（class 只差编译信息 / 只差行分隔符） -->
+    <div class="ignored-box" id="ignoredBox">
+      <div class="ignored-head">
+        <span class="ignored-title" id="ignoredTitle">已忽略</span>
+        <span class="ignored-tip">字节不同但运行时等价，不算修改、不放进补丁；列在这里方便核对哪个文件没进差异树</span>
+        <button class="mini" id="btnToggleIgnored">展开</button>
+      </div>
+      <div class="ignored-list" id="ignoredList"></div>
+    </div>
+
     <div class="make-patch" id="makePatchBox">
       <div class="make-patch-head">按当前的排除结果生成补丁</div>
       <div class="make-patch-fields">

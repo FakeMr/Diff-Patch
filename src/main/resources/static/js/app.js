@@ -22,7 +22,9 @@
     // 生成补丁后又在树上改了排除项 → 手里那份补丁就过期了，下载按钮先灰掉
     productStale: false,
     // 目录的展开 / 收起状态（按目录相对路径记），刷新列表时照原样还原，别让用户折好的目录又弹开
-    collapsed: {}, progressTimer: null };
+    collapsed: {}, progressTimer: null,
+    // 「已忽略」清单（class 只差编译信息 / 只差行分隔符）的展开状态，重跑比对后保留用户的选择
+    ignoredExpanded: false };
   var $ = function (id) { return document.getElementById(id); };
 
   function toast(message, isError) {
@@ -702,6 +704,41 @@
   }
 
   // ---------------- 结果渲染
+  /**
+   * 「已忽略」清单：字节不同但运行时等价的文件（class 只差编译信息 / 只差行分隔符）。
+   * 这些文件不进差异树、也不进补丁，容易被当成「少了一个文件」，所以按条列出来，
+   * 标明忽略原因和新旧大小，一眼能对上。
+   */
+  function renderIgnoredFiles(result) {
+    var list = (result && result.ignoredFiles) || [];
+    var box = $("ignoredBox");
+    if (!box) { return; }
+    if (!list.length) {
+      box.className = "ignored-box";
+      $("ignoredList").innerHTML = "";
+      return;
+    }
+    var classCount = 0;
+    var eolCount = 0;
+    list.forEach(function (file) {
+      if (file.classNoise) { classCount++; } else if (file.lineEnding) { eolCount++; }
+    });
+    var kinds = [];
+    if (classCount > 0) { kinds.push("class 只差编译信息 " + classCount + " 个"); }
+    if (eolCount > 0) { kinds.push("只差行分隔符 " + eolCount + " 个"); }
+    $("ignoredTitle").textContent = "已忽略 " + list.length + " 个文件"
+      + (kinds.length ? "（" + kinds.join(" + ") + "）" : "");
+    $("ignoredList").innerHTML = list.map(function (file) {
+      var tag = file.classNoise ? "class" : (file.lineEnding ? "行分隔符" : "忽略");
+      return '<div class="ignored-item"><span class="reason" title="' + escapeHtml(file.reasonText || "") + '">'
+        + escapeHtml(tag) + "</span>"
+        + '<span class="path">' + escapeHtml(file.path) + "</span>"
+        + '<span class="size">' + num(file.oldSize) + " → " + num(file.newSize) + " B</span></div>";
+    }).join("");
+    $("btnToggleIgnored").textContent = state.ignoredExpanded ? "收起" : "展开";
+    box.className = "ignored-box show" + (state.ignoredExpanded ? " expanded" : "");
+  }
+
   function renderResult(result) {
     if (!result) { return; }
     state.result = result;
@@ -719,6 +756,7 @@
     if ($("sManualExcluded")) { $("sManualExcluded").textContent = num(result.manualExcludedCount); }
     $("sUnchanged").textContent = num(result.unchangedCount);
     $("sSize").textContent = result.preview ? "—" : humanSize(result.zipBytes);
+    renderIgnoredFiles(result);
 
     // 补丁产物只在「生成补丁」之后才有；文件差异阶段隐藏这些块，改展示「生成补丁」操作区
     var hasProduct = !result.preview && !!result.patchDir;
@@ -1428,6 +1466,13 @@
     $("filter").oninput = renderList;
     $("btnExpandAll").onclick = function () { setAllCollapsed(false); };
     $("btnCollapseAll").onclick = function () { setAllCollapsed(true); };
+    // 「已忽略」清单展开 / 收起：只切换这一块，不重渲染差异树
+    $("btnToggleIgnored").onclick = function () {
+      state.ignoredExpanded = !state.ignoredExpanded;
+      var box = $("ignoredBox");
+      box.className = "ignored-box show" + (state.ignoredExpanded ? " expanded" : "");
+      $("btnToggleIgnored").textContent = state.ignoredExpanded ? "收起" : "展开";
+    };
     // 点击文件行 → 浮出这条差异的详细信息；点击目录行 → 展开 / 收起
     $("filelist").addEventListener("click", function (e) {
       if (!e.target || !e.target.closest) { return; }

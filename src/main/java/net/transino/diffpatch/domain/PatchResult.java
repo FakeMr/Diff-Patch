@@ -75,6 +75,12 @@ public class PatchResult {
     /** .class 只差编译噪音（调试信息 / @Generated / 常量池顺序）而被忽略的文件数 */
     private long classNoiseIgnoredCount;
 
+    /**
+     * 被判成「运行时等价」而忽略掉的文件明细（class 编译信息差异 + 只差行分隔符）：
+     * 不在差异树里，但要能逐条核对是哪些文件没进补丁，清单和页面上都列出来。
+     */
+    private List<IgnoredFile> ignoredFiles = new ArrayList<IgnoredFile>();
+
     /** 写入补丁的字节数 */
     private long copiedBytes;
 

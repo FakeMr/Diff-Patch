@@ -4,6 +4,7 @@ import net.transino.diffpatch.config.DiffPatchProperties;
 import net.transino.diffpatch.config.SettingsService;
 import net.transino.diffpatch.domain.ChangeType;
 import net.transino.diffpatch.domain.FileChange;
+import net.transino.diffpatch.domain.IgnoredFile;
 import net.transino.diffpatch.domain.PatchRequest;
 import net.transino.diffpatch.domain.PatchResult;
 import org.junit.jupiter.api.Test;
@@ -680,6 +681,15 @@ class PatchGeneratorTest {
             assertThat(on.getClassNoiseIgnoredCount()).isEqualTo(1);
             assertThat(on.getChanges()).extracting(FileChange::getPath)
                     .containsExactly("WEB-INF/classes/com/demo/RealChange.class");
+            // 被忽略的文件要能逐条查出来（页面上和补丁清单里都列名字，不能只报个数）
+            assertThat(on.getIgnoredFiles()).extracting(IgnoredFile::getPath)
+                    .containsExactly("WEB-INF/classes/com/demo/NoiseOnly.class");
+            assertThat(on.getIgnoredFiles().get(0).isClassNoise()).isTrue();
+            if (on.getManifestFile() != null) {
+                String manifest = new String(Files.readAllBytes(Paths.get(on.getManifestFile())),
+                        StandardCharsets.UTF_8);
+                assertThat(manifest).contains("[已忽略] WEB-INF/classes/com/demo/NoiseOnly.class");
+            }
             assertThat(Paths.get(on.getPatchDir())
                     .resolve("WEB-INF/classes/com/demo/NoiseOnly.class")).doesNotExist();
             assertThat(Paths.get(on.getPatchDir())

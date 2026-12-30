@@ -5,6 +5,7 @@ import net.transino.diffpatch.config.SettingsService;
 import net.transino.diffpatch.domain.ChangeType;
 import net.transino.diffpatch.domain.DiffSummary;
 import net.transino.diffpatch.domain.FileChange;
+import net.transino.diffpatch.domain.IgnoredFile;
 import net.transino.diffpatch.domain.PatchRequest;
 import net.transino.diffpatch.domain.PatchResult;
 import net.transino.diffpatch.service.source.ResolvedSource;
@@ -127,6 +128,7 @@ public class PatchGenerator {
         Map<String, Path> oldFiles = scan(older.getRoot());
 
         List<FileChange> changes = new ArrayList<FileChange>();
+        List<IgnoredFile> ignoredFiles = new ArrayList<IgnoredFile>();
         long lineEndingIgnored = 0L;
         long classNoiseIgnored = 0L;
         long compareTotal = newFiles.size();
@@ -146,9 +148,11 @@ public class PatchGenerator {
                 } else if (outcome == CompareResult.SAME_BY_LINE_ENDINGS) {
                     // 大小不同却判定为相同 → 只差行分隔符，记录下来方便核对
                     lineEndingIgnored++;
+                    ignoredFiles.add(new IgnoredFile(relative, Files.size(oldFile), newSize, IgnoredFile.LINE_ENDING));
                 } else if (outcome == CompareResult.SAME_BY_CLASS_NOISE) {
                     // .class 只差编译噪音（调试信息 / @Generated / 常量池顺序）
                     classNoiseIgnored++;
+                    ignoredFiles.add(new IgnoredFile(relative, Files.size(oldFile), newSize, IgnoredFile.CLASS_NOISE));
                 }
             }
             processed++;
@@ -163,6 +167,8 @@ public class PatchGenerator {
                 changes.add(new FileChange(relative, ChangeType.DELETED, 0L, Files.size(oldFiles.get(relative))));
             }
         }
+
+        Collections.sort(ignoredFiles, (a, b) -> a.getPath().compareTo(b.getPath()));
 
         // 识别「jar 包版本变化」：同一目录下同一 artifact 的旧 jar 消失、新版本 jar 出现 → 算修改，不算新增/删除
         int upgraded = pairJarUpgrades(changes);
@@ -260,7 +266,7 @@ public class PatchGenerator {
                 progress.update("COPY", copyTotal, copyTotal, "生成补丁清单");
                 manifestFile = writeManifest(patchDir, request, newer, older, changes, added, modified, deleted,
                         upgraded, excludedConfig, excludedManual, jarUpgrade, jarDowngrade,
-                        lineEndingIgnored, classNoiseIgnored);
+                        ignoredFiles);
             }
 
             // 一个目录里的差异全被排掉了就不该在补丁里留空目录：从下往上清一遍
@@ -295,6 +301,7 @@ public class PatchGenerator {
         result.setUnchangedCount(unchanged);
         result.setLineEndingIgnoredCount(lineEndingIgnored);
         result.setClassNoiseIgnoredCount(classNoiseIgnored);
+        result.setIgnoredFiles(ignoredFiles);
         result.setCopiedBytes(copiedBytes);
         result.setZipBytes(zipFile == null ? 0L : Files.size(zipFile));
         result.setDurationMs(System.currentTimeMillis() - startedAt);
@@ -989,7 +996,7 @@ public class PatchGenerator {
     private Path writeManifest(Path patchDir, PatchRequest request, ResolvedSource newer, ResolvedSource older,
                                List<FileChange> changes, int added, int modified, int deleted, int upgraded,
                                int excludedConfig, int excludedManual, int jarUpgrade, int jarDowngrade,
-                               long lineEndingIgnored, long classNoiseIgnored) throws IOException {
+                               List<IgnoredFile> ignoredFiles) throws IOException {
         Path manifest = patchDir.resolve("patch-manifest.txt");
         List<String> lines = new ArrayList<String>();
         lines.add("补丁清单");
@@ -1002,6 +1009,15 @@ public class PatchGenerator {
                 + "，删除: " + deleted + " 个"
                 + (excludedConfig > 0 ? "，已排除(配置文件): " + excludedConfig + " 个" : "")
                 + (excludedManual > 0 ? "，已排除(手动): " + excludedManual + " 个" : ""));
+        int lineEndingIgnored = 0;
+        int classNoiseIgnored = 0;
+        for (IgnoredFile ignored : ignoredFiles) {
+            if (ignored.isLineEnding()) {
+                lineEndingIgnored++;
+            } else if (ignored.isClassNoise()) {
+                classNoiseIgnored++;
+            }
+        }
         if (lineEndingIgnored > 0) {
             lines.add("仅行分隔符不同(CRLF/LF)，已忽略: " + lineEndingIgnored + " 个");
         }
@@ -1070,6 +1086,16 @@ public class PatchGenerator {
                         : (from == ChangeType.UPGRADED ? "版本变化" : "两版内容不同");
                 lines.add("[已排除(手动)] " + change.getPath() + "  (" + change.getNewSize() + " bytes)"
                         + "  " + origin);
+            }
+        }
+        if (!ignoredFiles.isEmpty()) {
+            lines.add("");
+            lines.add("== 已忽略（字节不同但运行时等价，未放入补丁） ==");
+            lines.add("这些文件和旧版本字节不完全一样，但差别只在调试信息 / 常量池顺序 / 行分隔符上，跑起来行为一致，"
+                    + "所以不算修改、不覆盖旧文件；列出来方便核对「为什么它没出现在差异树里」。");
+            for (IgnoredFile ignored : ignoredFiles) {
+                lines.add("[已忽略] " + ignored.getPath() + "  (" + ignored.getOldSize() + " → "
+                        + ignored.getNewSize() + " bytes)  " + ignored.getReasonText());
             }
         }
         Files.write(manifest, lines, UTF8);
