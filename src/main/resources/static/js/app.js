@@ -193,6 +193,202 @@
     });
   }
 
+  // ---------------- 拖拽：把文件夹 / war / zip 包直接拖进「新版来源」「旧版来源」
+  var ARCHIVE_RE = /\.(war|zip|jar)$/i;
+
+  function fillSourcePath(inputId, path) {
+    $(inputId).value = path;
+    updateNamePlaceholder();
+    if (inputId === "newPath") { updateOutputDefault(); }
+  }
+
+  // 浏览器愿意给绝对路径的几种情况：非标准 File.path，或 dataTransfer 里的 file:/// 文本
+  function droppedFilePath(dt) {
+    if (!dt) { return ""; }
+    var files = Array.prototype.slice.call(dt.files || []);
+    if (files.length === 1 && typeof files[0].path === "string" && files[0].path) { return files[0].path; }
+    var keys = ["text/uri-list", "text/plain", "text/html"];
+    for (var i = 0; i < keys.length; i++) {
+      var raw = "";
+      try { raw = dt.getData(keys[i]) || ""; } catch (e) { raw = ""; }
+      if (!raw) { continue; }
+      var hit = /file:\/\/\/([A-Za-z]:[\\/][^"'>\r\n]+)/.exec(raw);
+      if (hit) {
+        var p = hit[1];
+        try { p = decodeURIComponent(p); } catch (e2) { /* 保持原样 */ }
+        return p.replace(/\//g, "\\").replace(/\\+$/, "");
+      }
+    }
+    return "";
+  }
+
+  // 拖入的目录 / 文件逐层展开成「文件 + 相对路径」（浏览器只给内容，不给绝对路径）
+  function collectDroppedEntries(dt, files) {
+    var items = Array.prototype.slice.call((dt && dt.items) || []);
+    var entries = [];
+    items.forEach(function (item) {
+      if (item.kind !== "file" || !item.webkitGetAsEntry) { return; }
+      var entry = item.webkitGetAsEntry();
+      if (entry) { entries.push(entry); }
+    });
+    if (!entries.length) {
+      return Promise.resolve(files.map(function (f) { return { file: f, relative: f.name }; }));
+    }
+    var collected = [];
+    function walk(entry, prefix) {
+      return new Promise(function (resolve) {
+        if (entry.isFile) {
+          entry.file(function (f) {
+            collected.push({ file: f, relative: prefix + f.name });
+            resolve();
+          }, function () { resolve(); });
+          return;
+        }
+        var reader = entry.createReader();
+        var children = [];
+        function readMore() {
+          reader.readEntries(function (batch) {
+            if (!batch || !batch.length) {
+              Promise.all(children.map(function (child) { return walk(child, prefix + entry.name + "/"); }))
+                .then(resolve);
+              return;
+            }
+            children = children.concat(Array.prototype.slice.call(batch));
+            readMore();
+          }, function () { resolve(); });
+        }
+        readMore();
+      });
+    }
+    return Promise.all(entries.map(function (e) { return walk(e, ""); })).then(function () { return collected; });
+  }
+
+  // 浏览器拿不到绝对路径时的兜底：把拖入的内容存到本机服务（同「服务器对比」的上传，但服务就在本机），
+  // 再把落盘路径填进来源框；只是本机复制，不走网络外传。
+  function uploadDropped(targetId, container, dt, files) {
+    var status = container.querySelector(".drop-status");
+    function say(text) {
+      if (!status) { return; }
+      status.textContent = text;
+      status.className = "drop-status show";
+    }
+    function clear() {
+      if (!status) { return; }
+      status.textContent = "";
+      status.className = "drop-status";
+    }
+    say("读取拖入内容…");
+    collectDroppedEntries(dt, files).then(function (items) {
+      if (!items.length) { clear(); toast("没有读到拖入的文件", true); return; }
+      var singleFile = items.length === 1 && items[0].relative.indexOf("/") < 0;
+      if (singleFile && !ARCHIVE_RE.test(items[0].relative)) {
+        clear();
+        toast("只支持文件夹或 war / zip / jar 包，单个普通文件读不到完整路径", true);
+        return;
+      }
+      var kind = (items.length === 1 && ARCHIVE_RE.test(items[0].relative)) ? "archive" : "folder";
+      var form = new FormData();
+      form.append("kind", kind);
+      items.forEach(function (item) {
+        form.append("relativePaths", item.relative);
+        form.append("files", item.file, item.relative.replace(/^.*\//, ""));
+      });
+      var xhr = new XMLHttpRequest();
+      xhr.open("POST", "api/source/upload?drop=true");
+      xhr.upload.onprogress = function (e) {
+        if (e.lengthComputable) { say("本地登记中 " + Math.round(e.loaded / e.total * 100) + "%"); }
+      };
+      xhr.onload = function () {
+        clear();
+        var res = null;
+        try { res = JSON.parse(xhr.responseText); } catch (e) { res = null; }
+        if (!res || !res.ok) {
+          toast((res && res.message) || ("登记失败，HTTP " + xhr.status), true);
+          return;
+        }
+        fillSourcePath(targetId, res.data.path);
+        toast("已把 " + res.data.fileCount + " 个文件存到本机 uploads（" + humanSize(res.data.bytes) + "），路径已填入");
+      };
+      xhr.onerror = function () { clear(); toast("本地登记失败：网络或服务端异常", true); };
+      xhr.send(form);
+      say("本地登记中 0%");
+    });
+  }
+
+  function bindDropZone(container, inputId) {
+    if (!container) { return; }
+    var status = document.createElement("span");
+    status.className = "drop-status";
+    container.appendChild(status);
+
+    function hasFiles(e) {
+      var types = Array.prototype.slice.call((e.dataTransfer && e.dataTransfer.types) || []);
+      return types.indexOf("Files") >= 0;
+    }
+
+    container.addEventListener("dragover", function (e) {
+      if (!hasFiles(e)) { return; }
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+      container.classList.add("drop-active");
+    });
+    container.addEventListener("dragleave", function (e) {
+      if (e.relatedTarget && container.contains(e.relatedTarget)) { return; }
+      container.classList.remove("drop-active");
+    });
+    container.addEventListener("drop", function (e) {
+      var dt = e.dataTransfer;
+      var files = Array.prototype.slice.call((dt && dt.files) || []);
+      var fileItems = Array.prototype.slice.call((dt && dt.items) || []).filter(function (it) {
+        return it.kind === "file";
+      });
+      // 拖 folder 时 files 可能是空的，只有 items 里的 entry，所以这里两者都认
+      if (!files.length && !fileItems.length) { return; }
+      e.preventDefault();
+      e.stopPropagation();
+      container.classList.remove("drop-active");
+      hideDropOverlay();
+      var direct = droppedFilePath(dt);
+      if (direct) {
+        fillSourcePath(inputId, direct);
+        toast("已填入：" + direct);
+        return;
+      }
+      uploadDropped(inputId, container, dt, files);
+    });
+  }
+
+  function showDropOverlay() {
+    if ($("dropOverlay")) { $("dropOverlay").className = "drop-overlay show"; }
+  }
+
+  function hideDropOverlay() {
+    if ($("dropOverlay")) { $("dropOverlay").className = "drop-overlay"; }
+  }
+
+  // 拖到输入框以外松手时，阻止浏览器直接打开文件把页面顶掉；同时给个提示层
+  function bindWindowDropGuard() {
+    ["dragenter", "dragover"].forEach(function (type) {
+      window.addEventListener(type, function (e) {
+        var types = Array.prototype.slice.call((e.dataTransfer && e.dataTransfer.types) || []);
+        if (types.indexOf("Files") < 0) { return; }
+        e.preventDefault();
+        if (e.dataTransfer) { e.dataTransfer.dropEffect = "copy"; }
+        showDropOverlay();
+      });
+    });
+    window.addEventListener("dragleave", function (e) {
+      if (!e.relatedTarget) { hideDropOverlay(); }
+    });
+    window.addEventListener("drop", function (e) {
+      if (e.dataTransfer && (e.dataTransfer.files || []).length) { e.preventDefault(); }
+      hideDropOverlay();
+      Array.prototype.forEach.call(document.querySelectorAll(".path-line"), function (line) {
+        line.classList.remove("drop-active");
+      });
+    });
+  }
+
   // 输出目录默认与新版本同目录（新版本是文件夹则取它的上级目录）
   function parentDirOf(path) {
     var normalized = path.replace(/\\/g, "/").replace(/\/+$/, "");
@@ -1062,6 +1258,9 @@
     $("btnOldDir").onclick = function () { chooseSource("dir", "", "oldPath", this, "选择旧版本文件夹"); };
     $("btnOldWar").onclick = function () { chooseSource("file", "war,zip,jar", "oldPath", this, "选择旧版本文件（war / zip / jar）"); };
     $("btnOutDir").onclick = function () { pick("dir", "", "outputDir", this, "选择补丁输出目录"); };
+    bindDropZone($("newPathLine"), "newPath");
+    bindDropZone($("oldPathLine"), "oldPath");
+    bindWindowDropGuard();
     $("btnGenerate").onclick = compareOnly;
     $("btnMakePatch").onclick = makePatch;
     $("btnResetExclude").onclick = function () {

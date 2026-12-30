@@ -51,7 +51,7 @@
 
     <div class="row">
       <div class="label"><span class="tag">新版本</span>新版来源 <span class="req">*</span></div>
-      <div class="path-line">
+      <div class="path-line" id="newPathLine">
         <input type="text" id="newPath" placeholder="例如 D:\release\new\app.war、D:\release\new\app.zip 或 D:\release\new\webapp">
         <button class="ghost-blue" id="btnNewDir">选择文件夹</button>
         <button class="ghost-blue" id="btnNewWar">选择文件</button>
@@ -60,12 +60,14 @@
 
     <div class="row">
       <div class="label"><span class="tag old">旧版本</span>旧版来源 <span class="req">*</span></div>
-      <div class="path-line">
+      <div class="path-line" id="oldPathLine">
         <input type="text" id="oldPath" placeholder="例如 D:\deploy\current\webapp 或 D:\release\old\app.war、D:\release\old\app.zip">
         <button class="ghost-blue" id="btnOldDir">选择文件夹</button>
         <button class="ghost-blue" id="btnOldWar">选择文件</button>
       </div>
     </div>
+
+    <p class="hint">也可以直接把文件夹或 war / zip / jar 包从资源管理器拖到上面任意一个地址框里松手：浏览器能给完整路径就直接填；拿不到完整路径时会把拖入的内容先存到本机 uploads 再填那个路径（复制在本机，不联网上传）。</p>
 
   </div>
 
@@ -284,5 +286,11 @@
 
 <script src="js/app.js"></script>
 <script src="js/compare.js"></script>
+<div class="drop-overlay" id="dropOverlay">
+  <div class="drop-box">
+    <div class="drop-title">松手即可填入来源路径</div>
+    <div class="drop-sub">拖到「新版来源」或「旧版来源」的地址框里；支持文件夹和 war / zip / jar 包</div>
+  </div>
+</div>
 </body>
 </html>

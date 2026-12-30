@@ -40,13 +40,15 @@ public class SourceUploadController {
      * @param kind      folder = 文件夹（多个文件，每个文件带相对路径）；archive = war / zip / jar
      * @param relativePaths 与 files 一一对应的相对路径（文件夹上传时用浏览器给的 webkitRelativePath）
      * @param files     上传的文件
+     * @param drop      拖拽兜底：浏览器拿不到拖入内容的完整路径时，本机模式下也允许把内容存到 uploads
      */
     @PostMapping("/upload")
     public ApiResponse<Map<String, Object>> upload(
             @RequestParam("kind") String kind,
             @RequestParam(value = "relativePaths", required = false) String[] relativePaths,
-            @RequestParam(value = "files", required = false) MultipartFile[] files) {
-        if (!settingsService.isBrowserPicker()) {
+            @RequestParam(value = "files", required = false) MultipartFile[] files,
+            @RequestParam(value = "drop", required = false, defaultValue = "false") boolean drop) {
+        if (!settingsService.isBrowserPicker() && !drop) {
             return ApiResponse.fail("当前对比模式是「本机对比」，请在设置里切换为「服务器对比」后再上传");
         }
         MultipartFile[] uploads = files == null ? new MultipartFile[0] : files;

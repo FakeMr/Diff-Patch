@@ -74,7 +74,30 @@
   .tag.out { background: #e9f8f0; color: var(--green); }
   .req { color: var(--red); font-weight: 700; }
 
-  .path-line { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .path-line { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; position: relative; }
+  .path-line.drop-active {
+    outline: 2px dashed var(--blue); outline-offset: 4px; border-radius: 12px;
+    background: rgba(47, 111, 237, .05);
+  }
+  .path-line.drop-active input[type="text"] { border-color: var(--blue); background: #fff; }
+  .drop-status {
+    display: none; font-family: var(--font); font-size: 12.5px; color: var(--blue);
+    background: #eaf1ff; border-radius: 8px; padding: 4px 9px; white-space: nowrap;
+  }
+  .drop-status.show { display: inline-block; }
+  .drop-overlay {
+    position: fixed; inset: 0; z-index: 90; display: none;
+    align-items: center; justify-content: center;
+    background: rgba(23, 39, 79, .38); backdrop-filter: blur(1.5px);
+    pointer-events: none;
+  }
+  .drop-overlay.show { display: flex; }
+  .drop-box {
+    pointer-events: none; background: #fff; border: 2px dashed var(--blue); border-radius: 16px;
+    padding: 22px 34px; text-align: center; box-shadow: 0 12px 32px rgba(23, 39, 79, .22);
+  }
+  .drop-title { font-family: var(--font); font-size: 16px; font-weight: 700; color: var(--blue); }
+  .drop-sub { font-family: var(--font); font-size: 12.5px; color: var(--muted); margin-top: 6px; }
   input[type="text"] {
     flex: 1 1 380px; min-width: 240px; height: 42px;
     border: 1px solid var(--line); border-radius: 10px; padding: 0 12px;
@@ -462,6 +485,11 @@
   body.dark .stat.excl .v { color: #9aa8bd; }
   body.dark .modal-note { background: #2a2214; border-color: #4a3a1c; color: #e8c583; }
   body.dark .err-box { border-color: #5a2a2a; background: #2b1717; color: #ffb4b4; }
+  body.dark .path-line.drop-active { background: rgba(47, 111, 237, .12); }
+  body.dark .path-line.drop-active input[type="text"] { background: #0f1622; }
+  body.dark .drop-status { background: #1b2942; color: #9dbcff; }
+  body.dark .drop-overlay { background: rgba(3, 6, 12, .6); }
+  body.dark .drop-box { background: #121a27; box-shadow: 0 12px 32px rgba(0, 0, 0, .5); }
   body.dark .toast { background: #e7ecf7; color: #0e131f; }
   body.dark .toast.err { background: #b91c1c; color: #fff; }
 
