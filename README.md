@@ -533,7 +533,8 @@ src/main/resources
     └── publish.js                     发布页：清单校验、发布部署、替换 / 新增 / 删除明细与页签切换
 ```
 
-页面是纯静态资源，改主页面样式跟 `css/app.css`、改对照弹框样式跟 `css/compare.css`，改逻辑跟 `js/app.js`、`js/compare.js`，
+页面是纯静态资源，改主页面样式跟 `css/app.css`、改对照弹框样式跟 `css/compare.css`、改发布页样式跟 `css/publish.css`，
+改逻辑跟 `js/app.js`、`js/compare.js`、`js/publish.js`，
 `index.html` 里只有两个 `<link>` 和三个 `<script>` 引用，jar 里也按 `static/css`、`static/js` 目录打包。
 
 **扩展新格式**：实现 `SourceExtractor`（`supports` + `extract` + `typeName`）并注册成 Spring Bean，
