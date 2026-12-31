@@ -16,7 +16,7 @@
   var VERSION_DIR_LABEL = { upgrade: "升级", downgrade: "降级", change: "版本号未变" };
 
   var state = { taskId: null, timer: null, result: null, tab: "changed", env: {}, settings: null,
-    limitSummary: null, outputTouched: false, pickerUnavailable: false, popItems: [], popIndex: -1,
+    limitSummary: null, outputTouched: false, pickerUnavailable: false, popItems: [], popIndex: -1, popKind: "",
     // 页面上手动排除的路径：目录以 / 结尾；reIncluded 是「整目录排除后又单独恢复」的文件（优先级更高）
     excluded: [], reIncluded: [], busy: false,
     // 生成补丁后又在树上改了排除项 → 手里那份补丁就过期了，下载按钮先灰掉
@@ -728,12 +728,13 @@
     if (eolCount > 0) { kinds.push("只差行分隔符 " + eolCount + " 个"); }
     $("ignoredTitle").textContent = "已忽略 " + list.length + " 个文件"
       + (kinds.length ? "（" + kinds.join(" + ") + "）" : "");
-    $("ignoredList").innerHTML = list.map(function (file) {
+    $("ignoredList").innerHTML = list.map(function (file, idx) {
       var tag = file.classNoise ? "class" : (file.lineEnding ? "行分隔符" : "忽略");
-      return '<div class="ignored-item"><span class="reason" title="' + escapeHtml(file.reasonText || "") + '">'
-        + escapeHtml(tag) + "</span>"
+      return '<div class="ignored-item" data-i="' + idx + '" title="点开看忽略原因">'
+        + '<span class="reason">' + escapeHtml(tag) + "</span>"
         + '<span class="path">' + escapeHtml(file.path) + "</span>"
-        + '<span class="size">' + num(file.oldSize) + " → " + num(file.newSize) + " B</span></div>";
+        + '<span class="size">' + num(file.oldSize) + " → " + num(file.newSize) + " B</span>"
+        + '<span class="more">原因</span></div>';
     }).join("");
     $("btnToggleIgnored").textContent = state.ignoredExpanded ? "收起" : "展开";
     box.className = "ignored-box show" + (state.ignoredExpanded ? " expanded" : "");
@@ -1183,6 +1184,7 @@
       return;
     }
     state.popIndex = index;
+    state.popKind = "change";
     var type = rowType(change);
     $("diffPopBadge").className = "badge " + type;
     $("diffPopBadge").textContent = TYPE_LABEL[type] || type;
@@ -1241,6 +1243,11 @@
     $("diffPopBody").innerHTML = rows.join("");
 
     pop.classList.add("show");
+    positionPop(pop, anchor);
+  }
+
+  /** 浮层贴着触发的那一行显示：下方放不下就翻到上方，左右不越界 */
+  function positionPop(pop, anchor) {
     var rect = anchor.getBoundingClientRect();
     var popRect = pop.getBoundingClientRect();
     var left = rect.left;
@@ -1254,10 +1261,56 @@
     pop.style.top = top + "px";
   }
 
+  /** 被忽略文件为什么没进补丁：点清单里的那一行时给完整解释，并说清想要它进补丁怎么操作 */
+  function ignoredReasonNote(file) {
+    if (file && file.classNoise) {
+      return "两版这个 .class 字节不同，但差别只在编译期信息（行号表、常量池顺序、@lombok.Generated 这类），"
+        + "反编译出来的字节码、注解、方法签名完全一致，跑起来行为一样，所以按「未变化」处理，不进差异树也不写进补丁。"
+        + "如果确实要让新版本这个 class 覆盖旧版本（比如想让异常堆栈里的行号和调试信息跟新包一致），"
+        + "去「设置」里关掉「忽略 .class 的编译差异（代码没改、只是重新编译过）」再重新比对，"
+        + "它就会作为「修改」出现在差异树里，可以正常排除 / 生成补丁。";
+    }
+    if (file && file.lineEnding) {
+      return "两版这个文件内容完全一样，只有行分隔符不同（CRLF / LF），覆盖不覆盖对运行没有影响，所以按「未变化」处理、不进补丁。"
+        + "如果确实要把它写进补丁，去「设置」里关掉「忽略行分隔符差异（CRLF / LF 视为相同）」再重新比对即可。";
+    }
+    return "两版字节不同但运行时等价，所以按「未变化」处理，不进补丁。";
+  }
+
+  function showIgnoredPop(index, anchor) {
+    var files = (state.result && state.result.ignoredFiles) || [];
+    var file = files[index];
+    if (!file) { return; }
+    var pop = $("diffPop");
+    if (state.popKind === "ignored" && state.popIndex === index && pop.classList.contains("show")) {
+      hideDiffPop();
+      return;
+    }
+    state.popKind = "ignored";
+    state.popIndex = index;
+    $("diffPopBadge").className = "badge EXCLUDED";
+    $("diffPopBadge").textContent = "已忽略";
+    $("diffPopTitle").textContent = String(file.path || "").split("/").pop();
+
+    var delta = num(file.newSize) - num(file.oldSize);
+    var rows = [];
+    rows.push(diffRow("路径", file.path));
+    rows.push(diffRow("忽略原因", file.reasonText || "运行时等价"));
+    rows.push(diffRow("大小", num(file.oldSize) + " B  →  " + num(file.newSize) + " B"
+      + "（" + (delta === 0 ? "大小相同" : (delta > 0 ? "+" : "−") + Math.abs(delta) + " B") + "）"));
+    rows.push(diffRow("处理方式", "按「未变化」统计：不进差异树，也不写进补丁"));
+    rows.push('<p class="diff-note">' + escapeHtml(ignoredReasonNote(file)) + "</p>");
+    $("diffPopBody").innerHTML = rows.join("");
+
+    pop.classList.add("show");
+    positionPop(pop, anchor);
+  }
+
   function hideDiffPop() {
     var pop = $("diffPop");
     if (pop) { pop.classList.remove("show"); }
     state.popIndex = -1;
+    state.popKind = "";
   }
 
   function setAllCollapsed(collapsed) {
@@ -1473,6 +1526,13 @@
       box.className = "ignored-box show" + (state.ignoredExpanded ? " expanded" : "");
       $("btnToggleIgnored").textContent = state.ignoredExpanded ? "收起" : "展开";
     };
+    // 已忽略清单：点任意一行看这条为什么被忽略（浮层贴着这一行显示）
+    $("ignoredList").addEventListener("click", function (e) {
+      if (!e.target || !e.target.closest) { return; }
+      var row = e.target.closest(".ignored-item");
+      if (!row) { return; }
+      showIgnoredPop(Number(row.getAttribute("data-i")), row);
+    });
     // 点击文件行 → 浮出这条差异的详细信息；点击目录行 → 展开 / 收起
     $("filelist").addEventListener("click", function (e) {
       if (!e.target || !e.target.closest) { return; }
@@ -1519,7 +1579,7 @@
     // 点空白、按 Esc、滚动页面都关掉浮层
     document.addEventListener("click", function (e) {
       if (!e.target || !e.target.closest) { return; }
-      if (e.target.closest(".diff-pop") || e.target.closest(".tree-file")) { return; }
+      if (e.target.closest(".diff-pop") || e.target.closest(".tree-file") || e.target.closest(".ignored-item")) { return; }
       hideDiffPop();
     });
     document.addEventListener("keydown", function (e) {

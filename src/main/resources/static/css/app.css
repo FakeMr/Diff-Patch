@@ -223,10 +223,15 @@
   .ignored-list { display: none; margin-top: 10px; }
   .ignored-box.expanded .ignored-list { display: block; }
   .ignored-item {
-    display: flex; align-items: baseline; gap: 8px; padding: 4px 0;
+    display: flex; align-items: baseline; gap: 8px; padding: 4px 6px;
     border-top: 1px solid #eef1f8; font-size: 12.5px;
+    border-radius: 6px; cursor: pointer;
   }
+  .ignored-item:hover { background: #f2f6ff; }
   .ignored-item:first-child { border-top: 0; }
+  /* 行尾的「原因」提示：告诉用户点这一行能看到完整解释 */
+  .ignored-item .more { flex: none; margin-left: auto; font-size: 11.5px; color: #7a8ca8; }
+  .ignored-item:hover .more { color: var(--blue); }
   .ignored-item .reason {
     flex: none; padding: 1px 7px; border-radius: 6px; font-size: 11.5px;
     background: #eef2f9; color: #5a6b85;
@@ -550,6 +555,9 @@
   body.dark .ignored-box { background: #131b29; border-color: #2b3a55; }
   body.dark .ignored-title { color: #b9c6dd; }
   body.dark .ignored-item { border-top-color: #202a3d; }
+  body.dark .ignored-item:hover { background: #1b2739; }
+  body.dark .ignored-item .more { color: #7d8ba4; }
+  body.dark .ignored-item:hover .more { color: #9dbcff; }
   body.dark .ignored-item .path { color: #a8c3ff; }
   body.dark .ignored-item .reason { background: #232d42; color: #9aa8bd; }
   body.dark .tree-head, body.dark thead th { background: #18202f; }
