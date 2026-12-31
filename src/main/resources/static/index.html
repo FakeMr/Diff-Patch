@@ -121,15 +121,23 @@
 
     <div class="make-patch" id="makePatchBox">
       <div class="make-patch-head">按当前的排除结果生成补丁</div>
-      <div class="make-patch-fields">
-        <div class="field-line">
-          <span class="label" style="margin:0">补丁名称</span>
-          <input type="text" id="patchName" placeholder="留空即 patch（默认取旧版本名称）">
+      <!-- 补丁名称、输出目录都有默认值，默认收成一行；要改再展开 -->
+      <div class="opts-box" id="patchOptsBox">
+        <div class="opts-head">
+          <span class="opts-title">补丁名称、输出目录</span>
+          <span class="opts-val" id="patchOptsSummary">默认值</span>
+          <button class="mini" id="btnToggleOpts">展开</button>
         </div>
-        <div class="field-line">
-          <span class="label" style="margin:0">输出目录 <span class="req">*</span></span>
-          <input type="text" id="outputDir" placeholder="留空默认与新版本同目录，例如 D:\release\patches">
-          <button class="ghost-blue" id="btnOutDir">选择目录</button>
+        <div class="make-patch-fields">
+          <div class="field-line">
+            <span class="label" style="margin:0">补丁名称</span>
+            <input type="text" id="patchName" placeholder="留空即 patch（默认取旧版本名称）">
+          </div>
+          <div class="field-line">
+            <span class="label" style="margin:0">输出目录 <span class="req">*</span></span>
+            <input type="text" id="outputDir" placeholder="留空默认与新版本同目录，例如 D:\release\patches">
+            <button class="ghost-blue" id="btnOutDir">选择目录</button>
+          </div>
         </div>
       </div>
       <div class="make-patch-actions">

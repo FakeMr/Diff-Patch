@@ -403,6 +403,17 @@
   .make-patch.pending { background: #f6f9ff; box-shadow: 0 0 0 3px rgba(47, 111, 237, .06); }
   .make-patch-head { font-size: 13px; font-weight: 600; color: #23408b; margin-bottom: 10px; }
   .make-patch-fields { display: flex; flex-direction: column; gap: 10px; }
+  /* 补丁名称 / 输出目录都有默认值：默认收成一行，把当前会用到的默认值直接写出来，要改再展开 */
+  .opts-box { padding: 8px 12px; border: 1px solid #e6e9f2; border-radius: 10px; background: #fbfcff; }
+  .opts-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .opts-title { flex: none; font-size: 13px; font-weight: 600; color: #4a5568; }
+  .opts-val {
+    flex: 1; min-width: 120px; font-size: 12px; color: var(--muted);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .opts-val.custom { color: var(--blue); }
+  .opts-box .make-patch-fields { display: none; margin-top: 10px; }
+  .opts-box.expanded .make-patch-fields { display: flex; }
   .make-patch .field-line { display: flex; align-items: center; gap: 8px; margin: 0; }
   .make-patch .field-line .label { min-width: 88px; margin: 0; }
   .make-patch .field-line input { height: 34px; flex: 1; }
@@ -578,6 +589,9 @@
   body.dark .make-patch { background: #131b29; border-color: #33456a; }
   body.dark .make-patch.pending { background: #152037; box-shadow: 0 0 0 3px rgba(47, 111, 237, .12); }
   body.dark .make-patch-head { color: #9dbcff; }
+  body.dark .opts-box { background: #101827; border-color: #2b3a55; }
+  body.dark .opts-title { color: #b9c6dd; }
+  body.dark .opts-val.custom { color: #9dbcff; }
   body.dark .make-patch .hint code { background: #232d42; color: #cfd9ee; }
   body.dark .note code, body.dark .settings-file-tip code { background: #232d42; color: #cfd9ee; }
   body.dark .badge.ADDED { background: #16331f; color: #4fd08a; }

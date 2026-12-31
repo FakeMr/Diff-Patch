@@ -24,7 +24,9 @@
     // 目录的展开 / 收起状态（按目录相对路径记），刷新列表时照原样还原，别让用户折好的目录又弹开
     collapsed: {}, progressTimer: null,
     // 「已忽略」清单（class 只差编译信息 / 只差行分隔符）的展开状态，重跑比对后保留用户的选择
-    ignoredExpanded: false };
+    ignoredExpanded: false,
+    // 「补丁名称 / 输出目录」默认收成一行（都有默认值），展开状态同样保留
+    optsExpanded: false };
   var $ = function (id) { return document.getElementById(id); };
 
   function toast(message, isError) {
@@ -57,11 +59,56 @@
     var oldPath = ($("oldPath").value || "").trim();
     if (!oldPath) {
       $("patchName").placeholder = "留空即 patch（默认取旧版本名称）";
-      return;
+    } else {
+      var name = oldPath.replace(/\\/g, "/").split("/").pop() || "";
+      if (/\.(war|zip|jar)$/i.test(name)) { name = name.replace(/\.(war|zip|jar)$/i, ""); }
+      $("patchName").placeholder = "留空即 " + (name ? name + "-patch" : "patch");
     }
-    var name = oldPath.replace(/\\/g, "/").split("/").pop() || "";
-    if (/\.(war|zip|jar)$/i.test(name)) { name = name.replace(/\.(war|zip|jar)$/i, ""); }
-    $("patchName").placeholder = "留空即 " + (name ? name + "-patch" : "patch");
+    updateOptsSummary();
+  }
+
+  // 补丁名称的默认值：取自 placeholder 里的「留空即 xxx」（与后端规则一致）
+  function defaultPatchName() {
+    var text = ($("patchName").placeholder || "").replace(/^留空即 /, "").replace(/（.*$/, "");
+    return text.trim() || "patch";
+  }
+
+  // 折叠状态下把「实际会用到的名称和目录」直接写在这一行上，不用展开也知道结果
+  function updateOptsSummary() {
+    var el = $("patchOptsSummary");
+    if (!el) { return; }
+    var customName = ($("patchName").value || "").trim();
+    var customDir = ($("outputDir").value || "").trim();
+    var name = customName || defaultPatchName();
+    var dir;
+    if (isBrowserMode()) {
+      dir = customDir || "服务器上上传文件所在目录";
+    } else if (state.outputTouched && customDir) {
+      dir = customDir;
+    } else {
+      // 没被用户改过就读新版本路径自己算，和 updateOutputDefault 的规则保持一致
+      var newPath = ($("newPath").value || "").trim();
+      dir = newPath ? (parentDirOf(newPath) || "").replace(/\//g, "\\") : "";
+      if (!dir) { dir = "选完新版本自动填"; }
+    }
+    var custom = !!customName || (state.outputTouched && !!customDir);
+    var text = (custom ? "自定义：" : "默认：") + name + "　→　" + dir;
+    el.textContent = text;
+    el.title = "补丁名称：" + name + "\n输出目录：" + dir + "\n（留空项按默认值，点「展开」可以改）";
+    el.className = "opts-val" + (custom ? " custom" : "");
+  }
+
+  function setOptsExpanded(expanded) {
+    state.optsExpanded = !!expanded;
+    if (!$("patchOptsBox")) { return; }
+    $("patchOptsBox").className = "opts-box" + (state.optsExpanded ? " expanded" : "");
+    $("btnToggleOpts").textContent = state.optsExpanded ? "收起" : "展开";
+    updateOptsSummary();
+    if (state.optsExpanded) {
+      // 展开后光标直接落到能改的输入框上（名称有值就落到目录）
+      var focusId = ($("patchName").value || "").trim() ? "outputDir" : "patchName";
+      try { $(focusId).focus(); $(focusId).select(); } catch (e) { /* 不强制 */ }
+    }
   }
 
   // ---------------- 对比模式（本机对比 / 服务器对比）
@@ -102,6 +149,7 @@
     $("pickerModeHint").innerHTML = browser
       ? "当前对比模式：<b>服务器对比</b> —— 在浏览器里选文件夹或压缩包，上传到服务器（jar 所在目录下的 uploads）再比对；可在设置里切换"
       : "当前对比模式：<b>本机对比</b> —— 直接选本机真实路径，不上传文件（工具跑在自己电脑上时最快）；可在设置里切换";
+    updateOptsSummary();
   }
 
   // 浏览器上传：把选中的文件夹 / 压缩包传到服务端，拿到临时目录路径
@@ -141,7 +189,7 @@
       }
       $(targetId).value = res.data.path;
       updateNamePlaceholder();
-      if (targetId === "outputDir") { state.outputTouched = true; }
+      if (targetId === "outputDir") { state.outputTouched = true; updateOptsSummary(); }
       if (targetId === "newPath") { updateOutputDefault(); }
       toast("已上传 " + res.data.fileCount + " 个文件（" + humanSize(res.data.bytes) + "），路径已填入");
     };
@@ -298,7 +346,7 @@
     var inputId = picker.inputId;
     $(inputId).value = chosen;
     updateNamePlaceholder();
-    if (inputId === "outputDir") { state.outputTouched = true; }
+    if (inputId === "outputDir") { state.outputTouched = true; updateOptsSummary(); }
     if (inputId === "newPath") { updateOutputDefault(); }
     closePathPicker();
   }
@@ -534,12 +582,12 @@
 
   function updateOutputDefault() {
     // 浏览器上传模式下来源是服务端临时目录，不自动填这个临时路径，留空由服务端决定
-    if (isBrowserMode()) { return; }
-    var newPath = ($("newPath").value || "").trim();
-    if (state.outputTouched) { return; }
-    if (!newPath) { $("outputDir").value = ""; return; }
-    var dir = parentDirOf(newPath);
-    $("outputDir").value = dir ? dir.replace(/\//g, "\\") : "";
+    if (!isBrowserMode() && !state.outputTouched) {
+      var newPath = ($("newPath").value || "").trim();
+      var dir = newPath ? parentDirOf(newPath) : "";
+      $("outputDir").value = dir ? dir.replace(/\//g, "\\") : "";
+    }
+    updateOptsSummary();
   }
 
   // ---------------- 提交任务（文件差异 / 生成补丁 共用）
@@ -597,7 +645,12 @@
       updateOutputDefault();
       outputDir = ($("outputDir").value || "").trim();
     }
-    if (!outputDir && !isBrowserMode()) { toast("请选择或填写输出目录", true); return; }
+    if (!outputDir && !isBrowserMode()) {
+      // 输出目录是必填：收起状态下取不到就自动展开，并把光标放上去
+      setOptsExpanded(true);
+      toast("请选择或填写输出目录", true);
+      return;
+    }
     var patchable = collectPatchable().length;
     if (!patchable) { toast("当前没有要写入补丁的文件（都排除了）", true); return; }
     startTask({
@@ -758,6 +811,7 @@
     $("sUnchanged").textContent = num(result.unchangedCount);
     $("sSize").textContent = result.preview ? "—" : humanSize(result.zipBytes);
     renderIgnoredFiles(result);
+    updateOptsSummary();
 
     // 补丁产物只在「生成补丁」之后才有；文件差异阶段隐藏这些块，改展示「生成补丁」操作区
     var hasProduct = !result.preview && !!result.patchDir;
@@ -1526,6 +1580,8 @@
       box.className = "ignored-box show" + (state.ignoredExpanded ? " expanded" : "");
       $("btnToggleIgnored").textContent = state.ignoredExpanded ? "收起" : "展开";
     };
+    // 「补丁名称 / 输出目录」默认收起：都有默认值，点「展开」才改
+    $("btnToggleOpts").onclick = function () { setOptsExpanded(!state.optsExpanded); };
     // 已忽略清单：点任意一行看这条为什么被忽略（浮层贴着这一行显示）
     $("ignoredList").addEventListener("click", function (e) {
       if (!e.target || !e.target.closest) { return; }
@@ -1602,7 +1658,8 @@
       if (e.target === this) { closeSummary(); }
     };
     $("newPath").oninput = updateOutputDefault;
-    $("outputDir").oninput = function () { state.outputTouched = true; };
+    $("outputDir").oninput = function () { state.outputTouched = true; updateOptsSummary(); };
+    $("patchName").oninput = updateOptsSummary;
     $("btnCloseSettings").onclick = closeSettings;
     $("btnCancelSettings").onclick = closeSettings;
     $("btnSaveSettings").onclick = saveSettings;
