@@ -33,4 +33,10 @@ public class ApiResponse<T> {
         response.setMessage(message);
         return response;
     }
+
+    public static <T> ApiResponse<T> fail(String message, T data) {
+        ApiResponse<T> response = fail(message);
+        response.setData(data);
+        return response;
+    }
 }

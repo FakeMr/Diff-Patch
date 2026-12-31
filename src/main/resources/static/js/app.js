@@ -820,6 +820,12 @@
     $("btnMakePatch").textContent = hasProduct ? "重新生成补丁" : "生成补丁";
     $("rPatchDir").textContent = result.patchDir || "-";
     $("rZip").textContent = result.zipFile || "-";
+    var publishLink = $("btnPublish");
+    if (publishLink) {
+      publishLink.href = result.zipFile
+        ? "publish.html?patch=" + encodeURIComponent(result.zipFile)
+        : "publish.html";
+    }
     refreshProductArea();
 
     // 服务端已按当前排除项生成过补丁时，把界面的排除状态同步成服务端那套（差异树里就是一条条「已排除」）

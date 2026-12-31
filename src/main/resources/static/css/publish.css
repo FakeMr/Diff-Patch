@@ -1,0 +1,78 @@
+/* 补丁发布页专属样式；基础控件、表格、弹框、统计卡复用 app.css */
+
+.back-btn {
+  display: inline-flex; align-items: center; gap: 6px; height: 38px; padding: 0 14px;
+  border: 1px solid #dbe3f4; background: #fff; color: #33518f; border-radius: 10px;
+  text-decoration: none; font-size: 13.5px; font-weight: 600; flex: none;
+}
+.back-btn:hover { background: #f4f8ff; border-color: #c9d8f5; }
+.back-btn svg { width: 16px; height: 16px; }
+
+body.dark .back-btn {
+  background: #1b2334; border-color: #303b52; color: #cad8f6;
+}
+body.dark .back-btn:hover { background: #232d42; border-color: #3d4b68; }
+
+/* 校验结果摘要条 */
+.summary-box {
+  display: flex; align-items: flex-start; gap: 10px; border-radius: 10px;
+  padding: 12px 14px; margin-bottom: 14px; font-size: 13px; line-height: 1.6;
+}
+.summary-box.ok { background: #f0f9f3; border: 1px solid #bfe8cf; color: #1f6b3d; }
+.summary-box.fail { background: #fdf1f1; border: 1px solid #f3c2c2; color: #a33; }
+.summary-box .sum-title { font-weight: 700; }
+.summary-box .sum-sub { color: inherit; opacity: .85; font-size: 12.5px; }
+body.dark .summary-box.ok { background: #13281c; border-color: #24523a; color: #8bd8a8; }
+body.dark .summary-box.fail { background: #2b1717; border-color: #5a2a2a; color: #ffb4b4; }
+
+/* 不一致分组 */
+.mismatch-group { margin-bottom: 12px; }
+.mismatch-group:last-child { margin-bottom: 0; }
+.mismatch-group .mg-title {
+  font-size: 12.5px; font-weight: 700; color: var(--red); margin-bottom: 6px;
+}
+.mismatch-group ul { margin: 0; padding-left: 18px; }
+.mismatch-group li {
+  font-family: var(--font); font-size: 12.5px; line-height: 1.7; color: var(--text);
+  word-break: break-all;
+}
+
+/* 清单 / 发布结果条目行 */
+.entry-row {
+  display: flex; align-items: flex-start; gap: 10px; padding: 8px 12px;
+  border-bottom: 1px solid #f1f3f9; font-size: 12.5px;
+}
+.entry-row:last-child { border-bottom: 0; }
+.entry-row .badge { flex: none; margin-top: 1px; }
+.entry-row .main { flex: 1; min-width: 0; }
+.entry-row .path { font-family: var(--font); word-break: break-all; line-height: 1.5; }
+.entry-row .note { margin: 2px 0 0; font-size: 12px; color: var(--muted); line-height: 1.6; }
+.entry-row .meta { flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+body.dark .entry-row { border-bottom-color: #232d42; }
+
+.result-card .stats { margin-top: 4px; }
+
+/* 两个操作按钮等宽排成一行；覆盖 .primary 默认的 width:100% / 52px 高，避免被挤成两行 */
+.actions { flex-wrap: nowrap; }
+.actions .ghost-blue,
+.actions .primary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 0;
+  width: auto;
+  height: 42px;
+  white-space: nowrap;
+}
+
+/* 确认弹框：取消按钮与确认按钮等高、等内边距，文字不折行、不被压缩 */
+.modal-actions .ghost-blue {
+  flex: 0 0 auto;
+  height: 40px;
+  padding: 0 20px;
+  white-space: nowrap;
+}
+
+/* 内部确认弹框 */
+.confirm-card { max-width: 460px; }
+.confirm-body { font-size: 13.5px; line-height: 1.8; color: var(--text); }

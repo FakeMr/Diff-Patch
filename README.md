@@ -2,7 +2,8 @@
 
 用于 Java Web 工程发版：比对新版本 / 旧版本（文件夹或 war 包），按原目录结构把**新增和修改的文件**提取成一个补丁包，
 直接覆盖到旧版本部署目录即可发布，不用再一个个找改动过的 class / 配置文件。
-先点「文件差异」可以只看差异、在差异树上逐个文件或整个目录排除，确认后再点「生成补丁」落盘。
+先点「文件差异」可以只看差异、在差异树上逐个文件或整个目录排除，确认后再点「生成补丁」落盘；
+生成后还可以点右上角「发布补丁」，按补丁里的清单校验通过后直接覆盖到目标部署目录，并列出替换 / 新增 / 删除的文件。
 
 > **Diff Patch** 源码放在 GitHub 上：[FakeMr/Diff-Patch](https://github.com/FakeMr/Diff-Patch)（许可证见 [LICENSE](LICENSE)）。生成的补丁包请先在测试环境验证后再用，作者不承担任何责任。严禁将本工具用于任何违法行为。
 
@@ -66,6 +67,7 @@ java -jar target\diff-patch.jar          # 启动，浏览器打开 http://local
 
 6. 生成完成后，「生成补丁」按钮下面出现「**下载补丁文件**」（实心蓝的那个，左边带下载图标），点它拿到 zip；
    旁边还有「打开补丁目录 / 打开输出目录」。生成后又改了排除项的，这个按钮会先变灰并提示重新生成，避免下到旧包。
+   不想手工拷文件的话，点右上角「**发布补丁**」（会把刚生成的 zip 路径带过去）直接发布到部署目录，见下面「[补丁发布](#补丁发布校验清单后覆盖到部署目录)」一节。
 
 > 「文件差异」和「生成补丁」是两步：先看差异、想清楚哪些不该进补丁（现场改过的配置、临时文件、还没准备好发布的模块），
 > 排完再生成。想直接一把出补丁也行 —— 「生成补丁」本身就会先比对再落盘，等价于「不排除、全部写入」。
@@ -86,11 +88,42 @@ java -jar target\diff-patch.jar          # 启动，浏览器打开 http://local
 └── order-webapp-patch-<时间戳>.zip  # 与目录内容相同的压缩包，可直接下载分发
 ```
 
-发布方式：把目录里的内容按原结构覆盖到旧版本部署目录；如果旧版本是 war，解压后覆盖再重新打包。
+发布方式：页面右上角「发布补丁」进入发布页，选本工具生成的补丁 zip / war / jar 包和目标部署目录，先按 `patch-manifest.txt` 校验，一致后才覆盖发布；不一致会中止并列出差异，不动目标目录。校验时会顺带比对目标目录现状：若补丁内容与目标已完全一致（新增文件已在、修改文件内容一致、版本变化旧 jar 已清、删除项已不存在），提示「无需发布补丁，程序已是最新的」，发布按钮保持置灰、不重复部署；发布完成后提示「补丁发布成功」，并分「替换 / 新增 / 删除」三组列出本次改动的文件。
 
 > 说明：war / zip / jar 比对的是**解压后的内部结构**，因此补丁内路径形如 `WEB-INF/classes/…`、`WEB-INF/lib/…`。
 > 两种来源可以任意组合（文件夹 / war / zip / jar 混着比也行），压缩包会先解压再比对；
 > 只有两边第一层目录 / 文件完全不相同时才会被拒绝，并给出两边第一层都列了什么的提示。
+
+## 补丁发布（校验清单后覆盖到部署目录）
+
+生成完补丁不用再手工拷贝：点右上角「**发布补丁**」进发布页（`publish.html`）。
+生成过补丁后点这个按钮，会带上刚生成的 zip 路径，发布页自动填好补丁文件。
+
+1. **补丁文件**：选本工具生成的补丁 zip / war / jar 包（也可以直接选补丁目录）。
+   包外面多套一层文件夹也没关系，会自动进到有 `patch-manifest.txt` 的那一层。
+2. **程序路径（部署目录）**：选要发布的旧版本部署目录，例如 `D:\deploy\current\webapp`、解压后的 war 目录。
+3. 点「**校验补丁**」：拿清单和补丁包双向核对，任何一条不通过都会**中止发布、不动目标目录**，并分组列出明细：
+   - 清单里有、补丁包里找不到的文件；
+   - 补丁包里有、清单里没列的文件；
+   - 清单记录的大小与补丁包实际大小不一致；
+   - 清单里的路径不合法（绝对路径、`..` 想跳出目标目录）。
+
+   校验同时会看目标目录现状：新增 / 修改的文件已在且内容一致（按 SHA-256 比）、版本变化的新 jar 已落地且旧 jar 已清理、删除项已不存在 —— 都满足就直接提示「**无需发布补丁，程序已是最新的**」，发布按钮保持置灰，不会重复部署。
+4. 校验通过后「**发布补丁**」才解锁；点它弹一次确认框（写明替换 / 新增 / 删除多少个文件、发到哪个目录），确认后才开始覆盖。
+5. 发布完成分「**替换 / 新增 / 删除**」三个页签列出这次动过的文件，另有「原本已不存在」统计（清单要求删、目标里本来就没有的）；
+   删掉文件后目标目录里变空的子目录会一并清理，目标根目录保留。
+
+校验通过（清单与补丁包一致，下面逐条列出待写入 / 需删除的文件）：
+
+![补丁发布：校验通过](docs/publish-validate.png)
+
+发布完成（替换 / 新增 / 删除分组，版本变化的新 jar 落地并注明旧 jar 已删除）：
+
+![补丁发布：发布结果](docs/publish-result.png)
+
+> 发布完全依赖补丁里的 `patch-manifest.txt`：设置里「生成 patch-manifest.txt 清单」关掉的话补丁里没有清单，
+> 发布页会拒绝发布并提示用本工具重新生成（这一项默认是开着的）。
+> 版本变化（jar 升级 / 降级）按「替换」处理：新 jar 复制过去，清单里记的旧 jar 同时从目标目录删掉。
 
 ## 只做文件差异 + 在差异树上排除（不生成文件的预览）
 
@@ -455,6 +488,8 @@ diff-patch:
 | GET | `/api/settings` | 读取设置（当前值 + 各项的配置默认值：`ignoreLineEndings` / `defaultIgnoreLineEndings` / `manifestEnabled` / `defaultManifestEnabled` / `ignoreClassCompileNoise` / `defaultIgnoreClassCompileNoise` / `ignoreConcatCompileNoise` / `defaultIgnoreConcatCompileNoise` / `pickerMode` / `defaultPickerMode` / `configExtensionCandidates` / `excludedExtensions` / `defaultExcludedExtensions`；只读项 `maxPatchFiles`、`textExtensions` 便于页面展示，改不了） |
 | POST | `/api/settings` | 保存设置，body: `{ignoreLineEndings: bool, manifestEnabled: bool, ignoreClassCompileNoise: bool, ignoreConcatCompileNoise: bool, excludedExtensions: ["properties", ...], pickerMode: "local"\|"browser"}`（`excludedExtensions` 传 `[]` 表示全部不排除、不传表示这一项不改，大小写和前导点会自动归一化）；带了 `maxPatchFiles`、`textExtensions` 也会被忽略（只认 yml） |
 | POST | `/api/source/upload` | **仅服务器对比（`browser`）模式可用**。multipart：`kind`=`folder`/`archive`、`relativePaths[]`（与文件一一对应的相对路径）、`files[]`，返回 `{path, kind, fileCount, bytes, isDirectory}`，其中 `path` 直接填进新版 / 旧版来源 |
+| POST | `/api/publish/validate` | 发布前校验：body `{patchPath, targetPath}`，按补丁内 `patch-manifest.txt` 与包内文件双向核对（清单有包里没有、包里有清单没列、大小不一致都算不一致），返回校验结果和清单条目，不落盘 |
+| POST | `/api/publish/deploy` | 发布补丁：先复算校验，不一致直接返回失败并带回不一致清单，不改动目标目录；一致后覆盖 / 新增清单内文件、删除清单标注文件，返回 `added` / `replaced` / `deleted` / `absent` 四组明细和计数 |
 
 ## 代码结构
 
@@ -475,23 +510,27 @@ src/main/java/net/transino/diffpatch
 │   ├── ClassFileNoiseComparator.java  .class 编译噪音比对（ASM 规范化）
 │   ├── SourceFileReader.java         按需读单个文件：文件夹直接读、war / zip / jar 用 ZipFile 随机取条目
 │   ├── TextDiffService.java          文本内容对照：修改文件左右两栏（行级 LCS + 修改行配对 + 行内变动区间），新增文件单栏全文
+│   ├── PatchPublishService.java      补丁发布：清单解析与双向校验、覆盖 / 新增 / 删除部署、发布明细分组
 │   └── source/
 │       ├── SourceResolver.java        来源解析入口
 │       ├── SourceExtractor.java       扩展点：新增格式实现该接口即可
 │       ├── FolderSourceExtractor.java 文件夹来源
 │       └── ZipArchiveSourceExtractor.java  war / zip / jar 来源
-└── web/ 页面接口（PatchController、PathBrowseController、SettingsController、SourceUploadController、TextDiffController、ApiResponse）
+└── web/ 页面接口（PatchController、PublishController、PathBrowseController、SettingsController、SourceUploadController、TextDiffController、ApiResponse）
 
 src/main/resources
 ├── application.yml                    全部默认值与人话配置
 ├── static/index.html                  页面骨架（只留结构，不含样式和逻辑，约 230 行）
+├── static/publish.html                补丁发布页骨架
 ├── static/css
 │   ├── app.css                        主页面 + 设置 / 差异详情弹框、深色模式覆盖（约 360 行）
-│   └── compare.css                    文本左右对照弹框（含差异树「详情」按钮）
+│   ├── compare.css                    文本左右对照弹框（含差异树「详情」按钮）
+│   └── publish.css                    发布页：校验结果、不一致分组、发布明细行
 └── static/js
     ├── theme.js                       深色 / 浅色主题初始化（在 <body> 里同步执行，避免先白后黑闪一下）
     ├── app.js                         页面全部逻辑：选路径、上传、轮询进度、树形明细、设置弹框、主题切换
-    └── compare.js                     点「详情」时的左右对照弹框：按需取数、渲染两列行、仅显示差异、跳转差异
+    ├── compare.js                     点「详情」时的左右对照弹框：按需取数、渲染两列行、仅显示差异、跳转差异
+    └── publish.js                     发布页：清单校验、发布部署、替换 / 新增 / 删除明细与页签切换
 ```
 
 页面是纯静态资源，改主页面样式跟 `css/app.css`、改对照弹框样式跟 `css/compare.css`，改逻辑跟 `js/app.js`、`js/compare.js`，
@@ -545,3 +584,6 @@ pwsh -File tools\build-demo.ps1
   - 被「排除配置文件后缀」排掉的文件，用 `includedPaths` 放回后恢复成原来的修改 / 新增，正常写进补丁，`excludedCount` 同步减少
   - 超过「最大补丁文件数量」：预览阶段不拦（只把 `limitExceeded` 置 true 让人先排除），只有 `writePatch=true` 时才抛异常
 - `ZipArchiveTest`：UTF-8 包正常读；GBK 打包（条目名不是 UTF-8、无 UTF-8 标志）的包能列出条目名、能解压出中文目录、能按路径读单个文件；条目不存在时给「压缩包里没有这个文件」
+- `PatchPublishServiceTest`：清单一致时正确归类新增 / 替换 / 删除（版本变化 jar 归入替换并清掉旧 jar）；
+  包里多出清单没列的文件、清单列了包里缺的文件、没有清单、清单里的路径想跳出目标目录（`..`）这几种不一致情况都拒绝发布，目标目录保持不动；
+  目标已经和补丁内容一致（含旧 jar 已清、删除项已不存在）时识别为「已是最新」，重复发布不改动任何文件
