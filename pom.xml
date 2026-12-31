@@ -13,7 +13,7 @@
 
     <groupId>net.transino</groupId>
     <artifactId>diff-patch</artifactId>
-    <version>3.0.3</version>
+    <version>3.0.4</version>
     <packaging>jar</packaging>
     <name>diff-patch</name>
     <description>diff-patch service</description>
